@@ -2600,10 +2600,29 @@ function importConfirm(passkey, on, privateKey, publicKey, found, flow = null) {
   // Filled once the nodes answer; until then the import asks about them before signing.
   const stays = el('div')
   const seen = new Set()
+  // Removing the old key is the one choice here that cannot be undone from the old wallet.
+  const removeWarning = el('div')
+  let othersStay = false
   listStays()
 
+  function drawRemoveWarning() {
+    const names = [...chosen]
+    if (!removeOld || !names.length) return removeWarning.replaceChildren()
+    const full = names.filter((name) => accounts.get(name) === 'owner')
+    const activeOnly = names.filter((name) => accounts.get(name) !== 'owner')
+    const lines = [`The old key ${shortKey(publicKey)} is removed for good: the wallet you imported from stops working with it.`]
+    if (full.length) lines.push(`${full.join(', ')} will open only with Alcor Signer: this passkey, and your 24 words to recover it.`)
+    if (activeOnly.length) lines.push(`${activeOnly.join(', ')} will sign only with Alcor Signer; its owner keys stay as they are.`)
+    if (othersStay) lines.push('The keys under “also has access” keep access.')
+    removeWarning.replaceChildren(banner('warn', lines.join(' ')))
+  }
+
   const rows = [...accounts].map(([name, permission]) =>
-    checkbox(name, (checked) => (checked ? chosen.add(name) : chosen.delete(name)), {
+    checkbox(name, (checked) => {
+      if (checked) chosen.add(name)
+      else chosen.delete(name)
+      drawRemoveWarning()
+    }, {
       checked: chosen.has(name),
       sub: permission === 'owner' ? 'Full control — your 24 words will restore it' : 'Active key only — your 24 words won’t restore it',
       aside: chip(permission, null, permission === 'owner' ? 'mint' : ''),
@@ -2632,11 +2651,15 @@ function importConfirm(passkey, on, privateKey, publicKey, found, flow = null) {
             icon: ICONS.ban,
             title: 'Remove the old key',
             on: removeOld,
-            onText: 'On — this key is removed. Other keys of the old wallet, listed below, keep access',
+            onText: 'On — this key is removed',
             offText: 'Off — the old wallet, and anyone with this key, still controls it',
-            onchange: (value) => (removeOld = value),
+            onchange: (value) => {
+              removeOld = value
+              drawRemoveWarning()
+            },
           }),
         ]),
+        removeWarning,
       ]),
       out,
     ],
@@ -2673,6 +2696,8 @@ function importConfirm(passkey, on, privateKey, publicKey, found, flow = null) {
     }
     if (!others.length) return
 
+    othersStay = true
+    drawRemoveWarning()
     stays.replaceChildren(
       section('also has access', [
         holderList(holderRows(others.map(({ name, permission, other }) => ({ permission: `${name}@${permission}`, other })))),
