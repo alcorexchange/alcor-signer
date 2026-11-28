@@ -256,3 +256,20 @@ test('market ids come from orders and swap memos only, once each', async () => {
   assert.deepEqual(ids, ['1', '2', '3'])
   assert.deepEqual(bookMarketIds(CHAINS.vaulta, [order({ side: 0, price: '1', qty: '1' })]), [])
 })
+
+test('a farm created and funded in one transaction reads as Create farm', () => {
+  const auth = [{ actor: 'alcordexfund', permission: 'active' }]
+  const summary = summarize(CHAINS.xpr, [
+    transfer('eosio.token', { from: 'alcordexfund', to: 'swap.alcor', quantity: '7500.0000 XPR', memo: 'activeincent' }),
+    {
+      account: 'swap.alcor',
+      name: 'newincentive',
+      authorization: auth,
+      data: { creator: 'alcordexfund', poolId: 11836, rewardToken: { quantity: '0.000000 XUSDC', contract: 'xtokens' }, duration: 2592000 },
+    },
+    transfer('xtokens', { from: 'alcordexfund', to: 'swap.alcor', quantity: '200.000000 XUSDC', memo: 'incentreward#18446744073709551615' }),
+  ])
+  assert.equal(summary.title, 'Create farm')
+  assert.deepEqual(summary.risks, [])
+  assert.match(summary.flows.at(-1).sub, /reward for the newest farm/)
+})

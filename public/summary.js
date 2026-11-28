@@ -750,9 +750,12 @@ function fakeNative(chain, token) {
 const SWAP_TAGS = new Set(['swapexactin', 'swapexactout'])
 
 // Farms: the fee is consumed by the sender's next `newincentive`; a reward goes to the farm
-// with that id, and the contract refuses it unless the sender created that farm.
+// with that id, and the contract refuses it unless the sender created that farm. The id
+// 2^64 − 1 is the contract's "newest farm": how a farm is funded in the transaction that
+// creates it, before its id is known (alcor_staker.cpp GetlastIncentiveId).
 const FARM_FEE = 'activeincent'
-const FARM_REWARD = /^incentreward#(\d{1,19})$/
+const FARM_REWARD = /^incentreward#(\d{1,20})$/
+const NEWEST_FARM = '18446744073709551615'
 
 function swap(chain, { from, to, amount, memo }) {
   if (memo === DEPOSIT) return { title: 'Deposit to Alcor', out: { amount, to }, deposit: { amount, from }, risks: [] }
@@ -760,7 +763,8 @@ function swap(chain, { from, to, amount, memo }) {
 
   const farm = memo.match(FARM_REWARD)?.[1]
   if (farm) {
-    const note = `reward for farm #${farm} · paid out to stakers`
+    const which = farm === NEWEST_FARM ? 'the newest farm' : `farm #${farm}`
+    const note = `reward for ${which} · paid out to stakers`
     return { title: 'Fund farm', side: true, out: { amount, to, note }, risks: [] }
   }
 
