@@ -432,7 +432,7 @@ async function confirmKeyFlow(out, created, then, { words, report, onFail, onSta
   if (prompting) return
   prompting = true
   report('confirm', undefined, created.authenticator)
-  out.replaceChildren(status(words ? 'One more confirmation — deriving your recovery phrase' : 'One more confirmation — deriving your keys'))
+  out.replaceChildren(status(words ? 'One more confirmation — it unlocks your recovery phrase' : 'One more confirmation — it unlocks your new key'))
 
   let root
   try {
@@ -1019,6 +1019,9 @@ const LEVEL_TIP = {
 }
 const AUTO_CAUTION = 'Best kept to your own device.'
 const TAGLINE = 'No email. No KYC. Ready in seconds.'
+// Where an account is made: it opens later (with a first deposit, or the factory's payment),
+// so no promise of seconds — and no network named, the account is the person's, not a chain's.
+const NEW_TAGLINE = 'No email. No KYC. No password.'
 
 const AUTO_NOTICE =
   'Trades on Alcor go through right away, without this second check. Anything else still opens here for you to confirm.'
@@ -3140,7 +3143,7 @@ function loginScreen(incoming) {
       const icon = noPrf ? ICONS.lock : noSupport ? ICONS.phone : ICONS.key
       const text = noPrf ? TEXT.noprf : noSupport ? TEXT.nosupport : TEXT.passkey
       screen({
-        body: [state({ icon, title: `New ${chain.name} account`, tagline: TAGLINE, text }), out],
+        body: [state({ icon, title: 'Create your account', tagline: NEW_TAGLINE, text }), out],
         actions: [go],
         links: [{ pending: links.makeNew, noprf: links.phone }[next] ?? links.find, cancel],
       })
@@ -3160,7 +3163,7 @@ function loginScreen(incoming) {
 
     const intro = state({
       icon: ICONS.lock,
-      title: `New ${chain.name} account`,
+      title: 'Create your account',
       tagline: 'This browser already has your key',
       text: 'It was made here earlier, with its 24 words. The same words cover this account — nothing new to write down.',
     })
@@ -3642,8 +3645,8 @@ function createScreen({ request, reply }) {
       body: [
         state({
           icon: ICONS.key,
-          title: `New ${chain.name} account`,
-          tagline: TAGLINE,
+          title: 'Create another account',
+          tagline: NEW_TAGLINE,
           text: 'Your passkey syncs through iCloud Keychain or Google Password Manager — use it, or create one.',
         }),
         out,
