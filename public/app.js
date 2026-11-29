@@ -3093,19 +3093,21 @@ function loginScreen(incoming) {
       fresh: 'Create a passkey',
       failed: 'Try again',
       pending: 'Confirm the passkey',
-      noprf: 'Continue without a passkey',
+      noprf: 'Make it on my phone',
       nosupport: 'Make it on my phone',
     }
     const TEXT = {
       passkey: 'Your key is a passkey, unlocked the way you unlock this device. Alcor never sees it.',
-      noprf: 'Passkeys on this device can’t make Alcor Signer keys. Keep the key in this browser, backed up by 24 words — or use a passkey on your phone.',
+      noprf: 'Passkeys on this device can’t be used for an Alcor account. Make it on your phone instead: scan the QR code with its camera. Or keep the key in this browser, backed up by 24 words.',
       nosupport: `${CANT_KEEP_HERE} Or keep the key in this browser, backed up by 24 words.`,
     }
     let current = 'fresh'
     // Any other passkey failure offers the key in this browser too: the person came to
     // make an account, and the passkey is what stood in the way.
+    // Where the device cannot hold a passkey the phone leads and the browser key is the
+    // screen's link (`links.browser`), not a second tile under it.
     const offer = () => {
-      if (current !== 'noprf') offerWithoutPasskey(out, () => browserKey(again))
+      if (current !== 'noprf' && current !== 'nosupport') offerWithoutPasskey(out, () => browserKey(again))
     }
     const tryPasskey = (extra = {}) => createNew({ onFail: offer, onState: draw, resetLink: false, phoneDetour: false, ...extra })
     const links = {
@@ -3127,11 +3129,11 @@ function loginScreen(incoming) {
           draw('fresh')
         },
       ],
-      phone: ['Use a passkey on my phone', () => tryPasskey()],
+      browser: ['Keep the key in this browser', () => browserKey(again)],
     }
     const go = button(
       LABEL.fresh,
-      () => (current === 'noprf' ? browserKey(again) : current === 'nosupport' ? tryPasskey({ phone: true }) : tryPasskey()),
+      () => (current === 'noprf' || current === 'nosupport' ? tryPasskey({ phone: true }) : tryPasskey()),
       'primary'
     )
     function draw(next) {
@@ -3145,7 +3147,7 @@ function loginScreen(incoming) {
       screen({
         body: [state({ icon, title: 'Create your account', tagline: NEW_TAGLINE, text }), out],
         actions: [go],
-        links: [{ pending: links.makeNew, noprf: links.phone }[next] ?? links.find, cancel],
+        links: [{ pending: links.makeNew, noprf: links.browser, nosupport: links.browser }[next] ?? links.find, cancel],
       })
     }
     draw(noPrfHere() ? 'noprf' : 'fresh')
