@@ -304,16 +304,21 @@ utils/antelopeError.ts                 the same as errors.js, for the app
 Change the protocol, change both sides in one go: the Alcor protocol has no versions,
 an old window will not agree with a new app.
 
-Sign-up (`login` + `create: true`) sends the app `vault:progress` on the way, with the
-same `reqId`: `step` (`signup`, `create`, `confirm`, `find`, `device`, `words`) and, if
-that step's passkey prompt failed, `webauthn`, an error name from a list
+Sign-in and sign-up (`login`, with or without `create: true`) send the app
+`vault:progress` on the way, with the same `reqId`: `step` (`login` — the first screen of
+a browser with no keys, `accounts` — the list of its accounts, `noaccount` — a passkey
+with no account on this network, `signup`, `create`, `confirm`, `find`, `device`,
+`words`); if that step's passkey prompt failed, `webauthn`, an error name from a list
 (`NotAllowedError`, `NoPrfError`, `InvalidStateError`, `NotSupportedError`,
-`SecurityError`, `AbortError`, otherwise `other`). Nothing more: no keys, no
-credentialId, no error text (`signupProgress` in `app.js`). A closed window sends no
-answer, so the app keeps the last step next to the reason it stopped (`vaultProgress`
-in `popup.ts`), and the funnel gets `window_step` and `webauthn_error`. `confirm` +
-`NoPrfError` (the key was just made and is no good) the app reads by itself: instead
-of "try again" it talks about another device.
+`SecurityError`, `AbortError`, otherwise `other`); and once a key is made, `authenticator`
+— the AAGUID of the passkey manager that made it (Google Password Manager, Windows Hello,
+Samsung Pass…: a product, the same for everyone; Safari blanks it). Nothing more: no keys,
+no credentialId, no error text (`windowProgress` in `app.js`). A partner gets the same.
+A closed window sends no answer, so the app keeps the last step next to the reason it
+stopped (`vaultProgress` in `popup.ts`), and the funnel gets `window_step`,
+`webauthn_error` and `authenticator`. `confirm` + `NoPrfError` (the key was just made
+and is no good) the app reads by itself: instead of "try again" it talks about another
+device.
 
 The offer to link a wallet opens by itself once per browser, on the first account
 that has something to offer (`alcor.vault.enroll.shown`). After that it stays as a

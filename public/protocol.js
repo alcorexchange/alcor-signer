@@ -65,8 +65,8 @@ export function awaitRequest() {
             origin
           )
         },
-        // Where a sign-up is, so the app can say why one stopped: a closed window sends
-        // no result. Names from fixed lists only (`signupProgress` in app.js).
+        // Where a sign-in or sign-up is, so the app can say why one stopped: a closed window sends
+        // no result. Names from fixed lists only (`windowProgress` in app.js).
         progress: (step) => window.opener?.postMessage({ type: 'vault:progress', reqId: event.data.reqId, ...step }, origin),
       })
     }

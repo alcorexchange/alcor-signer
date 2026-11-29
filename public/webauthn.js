@@ -36,6 +36,20 @@ export function rpIdBytes(data) {
 /** The site a `PUB_WA_` key signs for. The chain holds it to that site, so it can be shown as fact. */
 export const passkeyHost = (key) => new TextDecoder().decode(rpIdBytes(PublicKey.from(key).data.array))
 
+/**
+ * The passkey manager that made the key: the AAGUID in its auth data, as a UUID. It is the
+ * same for every passkey of one product — Google Password Manager, Windows Hello, Samsung
+ * Pass — so it names a product, not a person. Null where the browser blanks it (Safari).
+ */
+export function aaguidOf(response) {
+  const authData = cbor(new Uint8Array(response.attestationObject)).get('authData')
+  if (!(authData instanceof Uint8Array) || authData.length < 53) return null
+  const bytes = authData.subarray(37, 53)
+  if (bytes.every((byte) => byte === 0)) return null
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 // The point comes from `authData` in `attestationObject`, not `getPublicKey()`: password
 // managers that replace WebAuthn don't always implement every method.
 export function createPublic(response) {

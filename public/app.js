@@ -343,7 +343,7 @@ function welcomeScreen({ created = (passkey, root) => newAccountScreen(passkey, 
 // once the account holds something (`backup`); the root is the same whenever it is derived.
 // One passkey prompt at a time: a second click while the first waits would start another
 // prompt and overwrite the first one's status with its error. Released before `then`.
-// `report(step, error?)` — where the flow is, for a sign-up's `progress`; names only.
+// `report(step, error?, authenticator?)` — where the flow is, for the app's `progress`; names only.
 let prompting = false
 
 // A key made whose second prompt was cancelled: the next create confirms it instead of
@@ -399,14 +399,14 @@ async function createKeyFlow(out, then, { words = true, report = () => {}, onFai
 async function confirmKeyFlow(out, created, then, { words, report, onFail, onState, resetLink }) {
   if (prompting) return
   prompting = true
-  report('confirm')
+  report('confirm', undefined, created.authenticator)
   out.replaceChildren(status(words ? 'One more confirmation — deriving your recovery phrase' : 'One more confirmation — deriving your keys'))
 
   let root
   try {
     root = await rootFromPasskey(created)
   } catch (error) {
-    report('confirm', error)
+    report('confirm', error, created.authenticator)
     if (error?.name === NO_PRF) {
       unconfirmed = null
       markNoPrf(true)
@@ -2947,17 +2947,21 @@ function offerWithoutPasskey(out, open) {
 // No WebAuthn at all: in-app browsers, old ones. A passkey is not worth offering there.
 const canMakePasskeys = () => Boolean(globalThis.PublicKeyCredential && navigator.credentials?.create)
 
-// What a sign-up tells the app about where it stopped: the step and, when its prompt
-// failed, the WebAuthn error's name, from fixed lists. No keys, no ids, no messages: the
-// app may be compromised.
-const SIGNUP_STEPS = new Set(['signup', 'create', 'confirm', 'find', 'device', 'words'])
+// What a sign-in or a sign-up tells the app about where it stopped: the step, the
+// WebAuthn error's name when its prompt failed, and the AAGUID of the passkey manager that
+// made a new key — from fixed lists and a fixed shape. No keys, no ids, no messages: the
+// app may be compromised, and a partner gets the same. An AAGUID names a product.
+// `login` — the first screen of a browser with no keys; `accounts` — the list of this
+// browser's accounts; `noaccount` — a passkey with no account here.
+const PROGRESS_STEPS = new Set(['login', 'accounts', 'noaccount', 'signup', 'create', 'confirm', 'find', 'device', 'words'])
 const WEBAUTHN_ERRORS = new Set(['NotAllowedError', 'InvalidStateError', 'NotSupportedError', 'SecurityError', 'AbortError', NO_PRF])
+const AAGUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-function signupProgress(progress) {
-  return (step, error) => {
-    if (!SIGNUP_STEPS.has(step)) return
+function windowProgress(progress) {
+  return (step, error, authenticator) => {
+    if (!PROGRESS_STEPS.has(step)) return
     const webauthn = error ? (WEBAUTHN_ERRORS.has(error.name) ? error.name : 'other') : undefined
-    progress?.({ step, ...(webauthn ? { webauthn } : {}) })
+    progress?.({ step, ...(webauthn ? { webauthn } : {}), ...(AAGUID.test(authenticator ?? '') ? { authenticator } : {}) })
   }
 }
 
@@ -2972,13 +2976,13 @@ function loginScreen(incoming) {
   const again = () => loginScreen(incoming)
   // The app opts in to open the account itself; without it "no account" stays a failure.
   const create = request.create === true
-  // Only a sign-up reports: Alcor's app alone may send `create` (`partnerRefusal`).
-  const report = create ? signupProgress(incoming.progress) : () => {}
+  const report = windowProgress(incoming.progress)
 
-  const noAccount = (passkey, owner) =>
-    create
-      ? handKeysScreen({ passkey, owner, from, reply, back: again })
-      : noAccountScreen(passkey, reply, again)
+  const noAccount = (passkey, owner) => {
+    if (create) return handKeysScreen({ passkey, owner, from, reply, back: again })
+    report('noaccount')
+    noAccountScreen(passkey, reply, again)
+  }
 
   const added = (passkey, owner) =>
     attempt({
@@ -3007,10 +3011,14 @@ function loginScreen(incoming) {
   const createNew = (options = {}) =>
     create
       ? createKeyFlow(out, newKeys, { words: false, report, ...options })
-      : createKeyFlow(out, (passkey, root) => {
-          forgetRoot(root)
-          added(passkey, null)
-        })
+      : createKeyFlow(
+          out,
+          (passkey, root) => {
+            forgetRoot(root)
+            added(passkey, null)
+          },
+          { report }
+        )
   const ownerOn = create ? chain : null
   const findOther = () => findKeyFlow(out, added, { ownerOn, report })
 
@@ -3165,6 +3173,7 @@ function loginScreen(incoming) {
     const lookup = () =>
       findKeyFlow(out, added, {
         ownerOn,
+        report,
         onFail: (error) => {
           first(error ?? new Error('Unknown error'))
           out.replaceChildren(...(error?.name === 'NotAllowedError' ? [] : [failure(error)]))
@@ -3172,6 +3181,7 @@ function loginScreen(incoming) {
       })
 
     first(null)
+    report('login')
     return
   }
 
@@ -3257,6 +3267,7 @@ function loginScreen(incoming) {
 
   function listAccounts() {
     const devices = deviceKeys
+    report('accounts')
     draw('your account', [...passkeys, ...devices].map(() => pick({ face: avatar(null), title: skeleton(96, 14), sub: skeleton(120, 10) })))
 
     Promise.all([accountsOn(chain, passkeys), deviceAccountsOn(chain)]).then(

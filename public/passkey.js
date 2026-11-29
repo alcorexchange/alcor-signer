@@ -2,7 +2,7 @@
 // vault must not be able to reach the app bundle at all. Both are edited by hand.
 
 import { PublicKey } from './vendor/wharfkit.js'
-import { createPublic, createSignature } from './webauthn.js'
+import { aaguidOf, createPublic, createSignature } from './webauthn.js'
 
 // ES256 / P-256, the only algorithm Antelope accepts: an authenticator without it should
 // fail at creation, not hand out a credential that never becomes a key.
@@ -13,7 +13,7 @@ const ES256 = -7
  * `PUB_WA_` (verified = 2), which the chain checks exactly, so assertions must ask the same.
  * `residentKey: 'required'` makes the credential discoverable for one-touch sign-in.
  *
- * @returns {Promise<{credentialId: string, publicKey: string}>}
+ * @returns {Promise<{credentialId: string, publicKey: string, prf: boolean, authenticator: string | null}>}
  */
 export async function createPasskey(userName, displayName = userName) {
   assertSupported()
@@ -42,6 +42,8 @@ export async function createPasskey(userName, displayName = userName) {
     credentialId: toBase64Url(new Uint8Array(credential.rawId)),
     publicKey: createPublic(credential.response).toString(),
     prf: credential.getClientExtensionResults().prf?.enabled === true,
+    // Which passkey manager made it, for the app's funnel: where PRF fails, by product.
+    authenticator: aaguidOf(credential.response),
   }
 }
 

@@ -189,19 +189,29 @@ test('sign-up: a cancelled first prompt leaves nothing to confirm', async () => 
   assert.deepEqual(calls.reported, ['create', 'create:NotAllowedError'])
 })
 
-test('sign-up: the app hears step names and error names, nothing else', () => {
+test('sign-in and sign-up: the app hears step names, error names and an AAGUID, nothing else', () => {
   const sent = []
-  const { signupProgress } = appFunctions(['signupProgress'], {
+  const { windowProgress } = appFunctions(['windowProgress'], {
     NO_PRF,
-    SIGNUP_STEPS: new Set(['signup', 'create', 'confirm', 'find']),
+    PROGRESS_STEPS: new Set(['login', 'signup', 'create', 'confirm', 'find']),
     WEBAUTHN_ERRORS: new Set(['NotAllowedError', NO_PRF]),
+    AAGUID: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   })
-  const report = signupProgress((step) => sent.push(step))
+  const report = windowProgress((step) => sent.push(step))
+  const gpm = 'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4'
 
+  report('login')
   report('create')
-  report('confirm', named('NotAllowedError', 'PUB_WA_secret in a message'))
+  report('confirm', named('NotAllowedError', 'PUB_WA_secret in a message'), gpm)
+  report('confirm', undefined, 'PUB_WA_secret')
   report('find', named('TypeError', 'cred-1 broke'))
   report('words', null)
 
-  assert.deepEqual(plain(sent), [{ step: 'create' }, { step: 'confirm', webauthn: 'NotAllowedError' }, { step: 'find', webauthn: 'other' }])
+  assert.deepEqual(plain(sent), [
+    { step: 'login' },
+    { step: 'create' },
+    { step: 'confirm', webauthn: 'NotAllowedError', authenticator: gpm },
+    { step: 'confirm' },
+    { step: 'find', webauthn: 'other' },
+  ])
 })
