@@ -22,7 +22,7 @@ export const PINNED_ABIS = {
     "eosio": "cb762c58e4823e73a9d677721929305657e1134f0d34a2f318f7c9ca638eaba8",
     "eosio.token": "bf13acab1b4bc2676ef6f0afcf1765ab5db3ffa1ac18453a628e1e65fe26e045",
     "swap.alcor": "fc7187eb14194bb0d03f5e27dceced144777f5d31226c6c1a9e15edc53aec1a4",
-    "alcor": "849f3ba33362996c1091d9d220d7afba7d2a58a2615437a4c6cdfb54d1cdb1b1",
+    "alcor": "08432e55770e59a24e1ca73b1d2a8ed5aa51151e6e6e7f45b768ca2dfe68bece",
     "book.alcor": "b111511e64f80caac3254d219ef2a35dc138c2ce03470559cc7c447fc5d71b99"
   },
   "vaulta": {
