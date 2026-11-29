@@ -3042,12 +3042,15 @@ function loginScreen(incoming) {
         })
       : reply(result)
   const wantsSignup = () => loginScreen({ ...incoming, request: { ...request, create: true }, reply: handBack, handOff: true })
+  // A passkey already here with no account: its keys for a new one, at once — the list it
+  // came from would only offer the same row again. One passkey touch derives the owner.
+  const createOn = (passkey) => handKeysScreen({ passkey, owner: null, from, reply: handBack, back: again })
   const signupButton = (kind) => button('Create account', wantsSignup, kind)
 
   const noAccount = (passkey, owner) => {
     if (create) return handKeysScreen({ passkey, owner, from, reply, back: again })
     report('noaccount')
-    noAccountScreen(passkey, reply, again, toSignup ? wantsSignup : null)
+    noAccountScreen(passkey, reply, again, toSignup ? () => createOn(passkey) : null)
   }
 
   const added = (passkey, owner) =>
@@ -3414,7 +3417,9 @@ function loginScreen(incoming) {
               ...devices.map((device) =>
                 pick({ face: avatar(null), title: 'No account yet', sub: `It opens with your first deposit in ${from}`, onclick: create ? () => withBrowserKey(device) : undefined })
               ),
-            ]
+            ],
+            // One passkey here, none with an account, and an app that opens accounts: that is the way on.
+            toSignup && passkeys.length === 1 && !devices.length ? [button('Create account', () => createOn(passkeys[0]), 'primary')] : []
           )
           return
         }
@@ -3573,7 +3578,7 @@ function handKeysScreen({ passkey, owner, from, reply, back }) {
       go.disabled = true
       try {
         const { publicKey, credentialId } = passkey
-        replyAndClose(reply, out, { ok: true, publicKey, credentialId, account: null, owner: owner ?? (await deriveOwner()), level: null })
+        replyAndClose(reply, out, { ok: true, publicKey, credentialId, account: null, owner: owner ?? (await deriveOwner()), level: null, key: 'passkey' })
       } catch (error) {
         out.replaceChildren(failure(error))
         go.disabled = false
@@ -3615,7 +3620,7 @@ function createScreen({ request, reply }) {
 
   const send = (work, passkey, owner) => {
     const { publicKey, credentialId } = passkey
-    replyAndClose(reply, work, { ok: true, publicKey, credentialId, account: null, owner, level: null })
+    replyAndClose(reply, work, { ok: true, publicKey, credentialId, account: null, owner, level: null, key: 'passkey' })
   }
 
   // A used index would share an owner key between accounts: the first free one, asked of the chain.
