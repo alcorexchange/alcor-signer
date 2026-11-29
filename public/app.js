@@ -3017,7 +3017,9 @@ function loginScreen(incoming) {
   // The name the person picked in the app, for the sign-up's title only: nothing is made or
   // signed for it here. An Antelope name or nothing — the app may be compromised.
   const making = create && ANTELOPE_NAME.test(String(request.account ?? '')) ? String(request.account) : null
-  const newTitle = making ? `Create ${making}` : 'Create your account'
+  // Made from a Log in window (`handOff`, set here, never by the app): only the passkey is
+  // made now — the app asks for the name after.
+  const newTitle = making ? `Create ${making}` : incoming.handOff === true ? 'Create your passkey' : 'Create your account'
 
   // Alcor's app can open a new account itself (`signup: true` in a plain sign-in): someone
   // new who pressed Log in makes the account's keys right here, in this window, as a sign-up
@@ -3039,7 +3041,7 @@ function loginScreen(incoming) {
           ...(result.wordsSaved ? { wordsSaved: true } : {}),
         })
       : reply(result)
-  const wantsSignup = () => loginScreen({ ...incoming, request: { ...request, create: true }, reply: handBack })
+  const wantsSignup = () => loginScreen({ ...incoming, request: { ...request, create: true }, reply: handBack, handOff: true })
   const signupButton = (kind) => button('Create account', wantsSignup, kind)
 
   const noAccount = (passkey, owner) => {
