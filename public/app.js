@@ -3014,6 +3014,10 @@ function loginScreen(incoming) {
   // The app opts in to open the account itself; without it "no account" stays a failure.
   const create = request.create === true
   const report = windowProgress(incoming.progress)
+  // The name the person picked in the app, for the sign-up's title only: nothing is made or
+  // signed for it here. An Antelope name or nothing — the app may be compromised.
+  const making = create && ANTELOPE_NAME.test(String(request.account ?? '')) ? String(request.account) : null
+  const newTitle = making ? `Create ${making}` : 'Create your account'
 
   // Alcor's app can open a new account itself (`signup: true` in a plain sign-in): someone
   // new who pressed Log in goes back to its sign-up, which makes the passkey with a name and
@@ -3024,7 +3028,7 @@ function loginScreen(incoming) {
     reply({ ok: false, ...CANCELLED, error: 'Wants a new account', signup: true })
     window.close()
   }
-  const signupButton = (kind) => button('Create a new account', wantsSignup, kind)
+  const signupButton = (kind) => button('Create account', wantsSignup, kind)
 
   const noAccount = (passkey, owner) => {
     if (create) return handKeysScreen({ passkey, owner, from, reply, back: again })
@@ -3034,7 +3038,7 @@ function loginScreen(incoming) {
 
   const added = (passkey, owner) =>
     attempt({
-      title: `Sign in to ${from}`,
+      title: `Log in to ${from}`,
       sub: chain.name,
       busy: 'Looking up the account',
       back: again,
@@ -3145,7 +3149,7 @@ function loginScreen(incoming) {
       const icon = noPrf ? ICONS.lock : noSupport ? ICONS.phone : ICONS.key
       const text = noPrf ? TEXT.noprf : noSupport ? TEXT.nosupport : TEXT.passkey
       screen({
-        body: [state({ icon, title: 'Create your account', tagline: NEW_TAGLINE, text }), out],
+        body: [state({ icon, title: newTitle, tagline: NEW_TAGLINE, text }), out],
         actions: [go],
         links: [{ pending: links.makeNew, noprf: links.browser, nosupport: links.browser }[next] ?? links.find, cancel],
       })
@@ -3165,7 +3169,7 @@ function loginScreen(incoming) {
 
     const intro = state({
       icon: ICONS.lock,
-      title: 'Create your account',
+      title: newTitle,
       tagline: 'This browser already has your key',
       text: 'It was made here earlier, with its 24 words. The same words cover this account — nothing new to write down.',
     })
@@ -3222,10 +3226,10 @@ function loginScreen(incoming) {
         body: [
           state({
             icon: ICONS.key,
-            title: `Sign in to ${from}`,
+            title: `Log in to ${from}`,
             tagline: TAGLINE,
             text: !failed
-              ? 'Your passkey syncs through iCloud Keychain or Google Password Manager — sign in with it.'
+              ? 'Your passkey syncs through iCloud Keychain or Google Password Manager — log in with it.'
               : failed.name === 'NotAllowedError'
                 ? `No Alcor Signer passkey came back. New here? Create ${toSignup ? 'an account' : 'one'}. Cancelled by mistake? Try again.`
                 : 'Your passkey did not sign you in.',
@@ -3236,7 +3240,7 @@ function loginScreen(incoming) {
         actions: failed
           ? [toSignup ? signupButton('primary') : button('Create a passkey', () => createNew(), 'primary'), button('Try again', lookup)]
           : [
-              button('Sign in with my passkey', () => (canAskImmediately() ? lookupHere() : lookup()), 'primary'),
+              button('Log in with my passkey', () => (canAskImmediately() ? lookupHere() : lookup()), 'primary'),
               ...(toSignup ? [signupButton()] : []),
             ],
         links: [cancel],
@@ -3248,7 +3252,7 @@ function loginScreen(incoming) {
         body: [
           state({
             icon: ICONS.key,
-            title: `Sign in to ${from}`,
+            title: `Log in to ${from}`,
             tagline: TAGLINE,
             text: toSignup
               ? 'No Alcor Signer passkey on this device. New here? Create an account. Made it on your phone? Use it from there.'
@@ -3296,7 +3300,7 @@ function loginScreen(incoming) {
   // Who else controls it is shown before the app gets it. The level is best-effort.
   const signIn = (entry) =>
     attempt({
-      title: `Sign in to ${from}`,
+      title: `Log in to ${from}`,
       sub: chain.name,
       busy: `Checking who controls ${entry.name}`,
       back: again,
@@ -3329,7 +3333,7 @@ function loginScreen(incoming) {
   const draw = (label, rows, actions = []) =>
     screen({
       body: [
-        pageTitle(`Sign in to ${from}`, `${chain.name} · nothing is signed and nothing moves`),
+        pageTitle(`Log in to ${from}`, `${chain.name} · nothing is signed and nothing moves`),
         seen,
         section(label, [stack(rows, { tight: true })]),
         section('other options', [
@@ -3513,10 +3517,11 @@ function noAccountScreen(passkey, reply, again, wantsSignup = null) {
           ? `No ${chain.name} account uses this passkey yet. Create one — a name and a first deposit — or import one you have in Anchor or another wallet.`
           : `No ${chain.name} account uses this passkey yet. Have one in Anchor or another wallet? Import it with its private key.`,
       }),
-      card([field('passkey', mono(passkey.publicKey))]),
+      // The key matters to an import (which account it goes on); to someone creating one, it is noise.
+      ...(wantsSignup ? [] : [card([field('passkey', mono(passkey.publicKey))])]),
     ],
     actions: wantsSignup
-      ? [button('Create a new account', wantsSignup, 'primary'), button('Import a wallet', importWallet)]
+      ? [button('Create account', wantsSignup, 'primary'), button('Import a wallet', importWallet)]
       : [button('Import a wallet', importWallet, 'primary')],
     links: [
       [
@@ -3787,7 +3792,7 @@ function finishScreen({ request, reply }) {
 
   const finish = () =>
     attempt({
-      title: ['Sign in as ', accent(name)],
+      title: ['Log in as ', accent(name)],
       sub: chain.name,
       busy: 'Checking the account',
       back: () => finishScreen({ request, reply }),
@@ -3825,8 +3830,8 @@ function finishScreen({ request, reply }) {
         icon: ICONS.user,
         title: `${name} is ready`,
         text: device
-          ? `Sign in to ${from} with it. This first time, this browser starts signing for ${name} — nothing moves.`
-          : `Sign in to ${from} with it. This first time, your passkey starts signing for ${name} — one confirmation, nothing moves.`,
+          ? `Log in to ${from} with it. This first time, this browser starts signing for ${name} — nothing moves.`
+          : `Log in to ${from} with it. This first time, your passkey starts signing for ${name} — one confirmation, nothing moves.`,
       }),
       disclosure('Technical details', [
         card([
@@ -3836,7 +3841,7 @@ function finishScreen({ request, reply }) {
         ]),
       ]),
     ],
-    actions: [button('Sign in', finish, 'primary')],
+    actions: [button('Log in', finish, 'primary')],
     links: [cancel],
   })
 }
