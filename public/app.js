@@ -369,24 +369,56 @@ function markNoPrf(on) {
   else localStorage.removeItem(NO_PRF_HERE)
 }
 
+// A device whose own passkeys cannot hold an Alcor key: `NotSupportedError` at creation.
+// Antelope takes ES256 (P-256) only, and some Windows Hello setups seem to make RSA keys
+// only. Nothing for the person to fix here, so no red: a phone over a QR code makes the
+// same kind of passkey.
+const CANT_KEEP_HERE = 'This device can’t keep an Alcor Signer passkey. Make it on your phone instead: scan the QR code with its camera.'
+
+function offerPhone(out, open) {
+  out.append(
+    detour({
+      icon: ICONS.phone,
+      tone: 'mint',
+      title: 'Make the passkey on my phone',
+      sub: 'Scan the QR code with your phone’s camera',
+      onclick: open,
+    })
+  )
+}
+
 // `onFail(error)` — after the failure is on screen: a sign-up offers a key without a passkey.
 // `onState(state)` — what the same button does next, for its label: `failed` (make one
-// again), `pending` (confirm the one already made), `fresh` (nothing made yet).
+// again), `pending` (confirm the one already made), `fresh` (nothing made yet), `nosupport`
+// (this device cannot hold one: the phone).
 // `resetLink: false` — the screen puts "Make a new passkey instead" among its own links.
-async function createKeyFlow(out, then, { words = true, report = () => {}, onFail = () => {}, onState = () => {}, resetLink = true } = {}) {
+// `phone` — make it on a phone over a QR code; `phoneDetour: false` — the screen offers the
+// phone itself, on its own button, after `nosupport`.
+async function createKeyFlow(
+  out,
+  then,
+  { words = true, report = () => {}, onFail = () => {}, onState = () => {}, resetLink = true, phone = false, phoneDetour = true } = {}
+) {
   if (prompting) return
   if (unconfirmed && findPasskey(unconfirmed.publicKey)) unconfirmed = null
   if (unconfirmed) return confirmKeyFlow(out, unconfirmed, then, { words, report, onFail, onState, resetLink })
   prompting = true
   report('create')
-  out.replaceChildren(status('Creating the key — confirm with your passkey'))
+  out.replaceChildren(status(phone ? 'Scan the QR code with your phone and confirm there' : 'Creating the key — confirm with your passkey'))
 
   try {
-    unconfirmed = await makePasskey()
+    unconfirmed = await makePasskey({ phone })
   } catch (error) {
     report('create', error)
-    out.replaceChildren(failure(error))
-    onState('failed')
+    if (error?.name === 'NotSupportedError' && !phone) {
+      out.replaceChildren(note(CANT_KEEP_HERE))
+      const again = { words, report, onFail, onState, resetLink, phoneDetour, phone: true }
+      if (phoneDetour) offerPhone(out, () => createKeyFlow(out, then, again))
+      onState('nosupport')
+    } else {
+      out.replaceChildren(failure(error))
+      onState('failed')
+    }
     onFail(error)
     return
   } finally {
@@ -2980,10 +3012,21 @@ function loginScreen(incoming) {
   const create = request.create === true
   const report = windowProgress(incoming.progress)
 
+  // Alcor's app can open a new account itself (`signup: true` in a plain sign-in): someone
+  // new who pressed Log in goes back to its sign-up, which makes the passkey with a name and
+  // a first deposit — not to a passkey with no account under it. The answer is a refusal
+  // with `signup`, the app's cue to open its sign-up; nothing is made or signed here.
+  const toSignup = request.signup === true && !create && !partner
+  const wantsSignup = () => {
+    reply({ ok: false, ...CANCELLED, error: 'Wants a new account', signup: true })
+    window.close()
+  }
+  const signupButton = (kind) => button('Create a new account', wantsSignup, kind)
+
   const noAccount = (passkey, owner) => {
     if (create) return handKeysScreen({ passkey, owner, from, reply, back: again })
     report('noaccount')
-    noAccountScreen(passkey, reply, again)
+    noAccountScreen(passkey, reply, again, toSignup ? wantsSignup : null)
   }
 
   const added = (passkey, owner) =>
@@ -3043,10 +3086,17 @@ function loginScreen(incoming) {
     // passkey" gives way to "Make a new passkey instead". Where this device's passkeys
     // cannot make keys — now or on an earlier try (`noPrfHere`) — the key in this browser
     // leads, calmly: nothing is wrong, and a phone's passkey stays one link away.
-    const LABEL = { fresh: 'Create a passkey', failed: 'Try again', pending: 'Confirm the passkey', noprf: 'Continue without a passkey' }
+    const LABEL = {
+      fresh: 'Create a passkey',
+      failed: 'Try again',
+      pending: 'Confirm the passkey',
+      noprf: 'Continue without a passkey',
+      nosupport: 'Make it on my phone',
+    }
     const TEXT = {
       passkey: 'Your key is a passkey, unlocked the way you unlock this device. Alcor never sees it.',
       noprf: 'Passkeys on this device can’t make Alcor Signer keys. Keep the key in this browser, backed up by 24 words — or use a passkey on your phone.',
+      nosupport: `${CANT_KEEP_HERE} Or keep the key in this browser, backed up by 24 words.`,
     }
     let current = 'fresh'
     // Any other passkey failure offers the key in this browser too: the person came to
@@ -3054,7 +3104,7 @@ function loginScreen(incoming) {
     const offer = () => {
       if (current !== 'noprf') offerWithoutPasskey(out, () => browserKey(again))
     }
-    const tryPasskey = () => createNew({ onFail: offer, onState: draw, resetLink: false })
+    const tryPasskey = (extra = {}) => createNew({ onFail: offer, onState: draw, resetLink: false, phoneDetour: false, ...extra })
     const links = {
       find: [
         'I already have a passkey',
@@ -3074,16 +3124,23 @@ function loginScreen(incoming) {
           draw('fresh')
         },
       ],
-      phone: ['Use a passkey on my phone', tryPasskey],
+      phone: ['Use a passkey on my phone', () => tryPasskey()],
     }
-    const go = button(LABEL.fresh, () => (current === 'noprf' ? browserKey(again) : tryPasskey()), 'primary')
+    const go = button(
+      LABEL.fresh,
+      () => (current === 'noprf' ? browserKey(again) : current === 'nosupport' ? tryPasskey({ phone: true }) : tryPasskey()),
+      'primary'
+    )
     function draw(next) {
       current = next
       go.textContent = LABEL[next]
       const noPrf = next === 'noprf'
-      if (noPrf) out.replaceChildren()
+      const noSupport = next === 'nosupport'
+      if (noPrf || noSupport) out.replaceChildren()
+      const icon = noPrf ? ICONS.lock : noSupport ? ICONS.phone : ICONS.key
+      const text = noPrf ? TEXT.noprf : noSupport ? TEXT.nosupport : TEXT.passkey
       screen({
-        body: [state({ icon: noPrf ? ICONS.lock : ICONS.key, title: `New ${chain.name} account`, tagline: TAGLINE, text: noPrf ? TEXT.noprf : TEXT.passkey }), out],
+        body: [state({ icon, title: `New ${chain.name} account`, tagline: TAGLINE, text }), out],
         actions: [go],
         links: [{ pending: links.makeNew, noprf: links.phone }[next] ?? links.find, cancel],
       })
@@ -3165,15 +3222,18 @@ function loginScreen(incoming) {
             text: !failed
               ? 'Your passkey syncs through iCloud Keychain or Google Password Manager — sign in with it.'
               : failed.name === 'NotAllowedError'
-                ? 'No Alcor Signer passkey came back. New here? Create one. Cancelled by mistake? Try again.'
+                ? `No Alcor Signer passkey came back. New here? Create ${toSignup ? 'an account' : 'one'}. Cancelled by mistake? Try again.`
                 : 'Your passkey did not sign you in.',
           }),
           seen,
           out,
         ],
         actions: failed
-          ? [button('Create a passkey', () => createNew(), 'primary'), button('Try again', lookup)]
-          : [button('Sign in with my passkey', () => (canAskImmediately() ? lookupHere() : lookup()), 'primary')],
+          ? [toSignup ? signupButton('primary') : button('Create a passkey', () => createNew(), 'primary'), button('Try again', lookup)]
+          : [
+              button('Sign in with my passkey', () => (canAskImmediately() ? lookupHere() : lookup()), 'primary'),
+              ...(toSignup ? [signupButton()] : []),
+            ],
         links: [cancel],
       })
 
@@ -3185,12 +3245,17 @@ function loginScreen(incoming) {
             icon: ICONS.key,
             title: `Sign in to ${from}`,
             tagline: TAGLINE,
-            text: 'No Alcor Signer passkey on this device. New here? Create one. Made it on your phone? Use it from there.',
+            text: toSignup
+              ? 'No Alcor Signer passkey on this device. New here? Create an account. Made it on your phone? Use it from there.'
+              : 'No Alcor Signer passkey on this device. New here? Create one. Made it on your phone? Use it from there.',
           }),
           seen,
           out,
         ],
-        actions: [button('Create a passkey', () => createNew(), 'primary'), button('Use a passkey from another device', lookup)],
+        actions: [
+          toSignup ? signupButton('primary') : button('Create a passkey', () => createNew(), 'primary'),
+          button('Use a passkey from another device', lookup),
+        ],
         links: [cancel],
       })
     }
@@ -3429,18 +3494,25 @@ const pick = ({ face, title, sub, onclick }) =>
     el('span', { className: 'pick-go' }, [icon(ICONS.chevron, 16)]),
   ])
 
-function noAccountScreen(passkey, reply, again) {
+// `wantsSignup` — the app opens new accounts itself (`toSignup` in `loginScreen`): that is the
+// main way on, and importing one from another wallet the second.
+function noAccountScreen(passkey, reply, again, wantsSignup = null) {
+  const importWallet = () => importScreen(passkey, { back: () => noAccountScreen(passkey, reply, again, wantsSignup), done: again })
   screen({
     body: [
       state({
         icon: ICONS.user,
         tone: 'amber',
         title: 'No account yet',
-        text: `No ${chain.name} account uses this passkey yet. Have one in Anchor or another wallet? Import it with its private key.`,
+        text: wantsSignup
+          ? `No ${chain.name} account uses this passkey yet. Create one — a name and a first deposit — or import one you have in Anchor or another wallet.`
+          : `No ${chain.name} account uses this passkey yet. Have one in Anchor or another wallet? Import it with its private key.`,
       }),
       card([field('passkey', mono(passkey.publicKey))]),
     ],
-    actions: [button('Import a wallet', () => importScreen(passkey, { back: () => noAccountScreen(passkey, reply, again), done: again }), 'primary')],
+    actions: wantsSignup
+      ? [button('Create a new account', wantsSignup, 'primary'), button('Import a wallet', importWallet)]
+      : [button('Import a wallet', importWallet, 'primary')],
     links: [
       [
         'Close',

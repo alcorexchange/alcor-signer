@@ -15,19 +15,26 @@ const creationName = () =>
 export const passkeyLabel = (passkey) => passkey.name ?? `Passkey …${passkey.publicKey.slice(-6)}`
 
 // Create a passkey but do NOT store it: it is cached only once PRF derived a root (ADR-0010 §2).
-export async function makePasskey() {
+// `phone` — on a phone over a QR code (`createPasskey`).
+export async function makePasskey({ phone = false } = {}) {
   const name = creationName()
-  return { ...(await createPasskey(name, 'Alcor')), name }
+  return { ...(await createPasskey(name, 'Alcor', { phone })), name }
 }
 
 export const savePasskeys = (list) => localStorage.setItem(PASSKEYS, JSON.stringify(list))
 
 // The cache isn't the source of truth (ADR-0010 §2): losing it is fine.
+// A passkey found again (no `transports`: an assertion does not say them) keeps those its
+// creation here recorded.
 export function rememberPasskey(passkey) {
-  const rest = loadPasskeys().filter((entry) => entry.publicKey !== passkey.publicKey)
+  const all = loadPasskeys()
+  const before = all.find((entry) => entry.publicKey === passkey.publicKey)
+  const rest = all.filter((entry) => entry.publicKey !== passkey.publicKey)
   const name = passkeyLabel(passkey)
-  savePasskeys([...rest, { ...passkey, name }])
-  return { ...passkey, name }
+  const transports = passkey.transports ?? before?.transports
+  const kept = { ...passkey, name, ...(transports ? { transports } : {}) }
+  savePasskeys([...rest, kept])
+  return kept
 }
 
 export function forgetPasskey(publicKey) {

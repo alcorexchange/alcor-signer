@@ -9,6 +9,19 @@ import { aaguidOf, createPublic, createSignature } from './webauthn.js'
 // need a device you don't have" — is left to the end. Advisory: a browser may ignore it.
 const HINTS = ['client-device', 'hybrid']
 
+// Where a passkey lives, as the browser said at creation (`getTransports`): sent back with
+// its id, it lets the browser go straight there — Windows Hello for `internal`, the QR code
+// for `hybrid` — instead of asking "this device, a phone or a security key?". Unknown for a
+// passkey found rather than made here: then none is sent and the browser asks as before.
+const TRANSPORTS = new Set(['usb', 'nfc', 'ble', 'smart-card', 'hybrid', 'internal'])
+const transportsOf = (list) => (Array.isArray(list) ? list.filter((transport) => TRANSPORTS.has(transport)) : [])
+
+/** The `allowCredentials` entry for a passkey: its id and, when known, where it lives. */
+function descriptorOf(passkey) {
+  const transports = transportsOf(passkey.transports)
+  return { type: 'public-key', id: fromBase64Url(passkey.credentialId), ...(transports.length ? { transports } : {}) }
+}
+
 // Whether the browser can look for a passkey without dialogs of its own (`uiMode:
 // 'immediate'`, Chrome 149+): none here → it says so at once, and the window offers a new
 // passkey instead of the device's "use a phone or a security key". Asked once, at load.
@@ -27,10 +40,11 @@ const ES256 = -7
  * `userVerification: 'required'` is part of the key: it sets the presence byte in
  * `PUB_WA_` (verified = 2), which the chain checks exactly, so assertions must ask the same.
  * `residentKey: 'required'` makes the credential discoverable for one-touch sign-in.
+ * `phone` — made on a phone over a QR code: where this device's own passkeys cannot hold one.
  *
- * @returns {Promise<{credentialId: string, publicKey: string, prf: boolean, authenticator: string | null}>}
+ * @returns {Promise<{credentialId: string, publicKey: string, prf: boolean, authenticator: string | null, transports: string[]}>}
  */
-export async function createPasskey(userName, displayName = userName) {
+export async function createPasskey(userName, displayName = userName, { phone = false } = {}) {
   assertSupported()
 
   const credential = await navigator.credentials.create({
@@ -44,8 +58,12 @@ export async function createPasskey(userName, displayName = userName) {
         displayName,
       },
       pubKeyCredParams: [{ type: 'public-key', alg: ES256 }],
-      authenticatorSelection: { userVerification: 'required', residentKey: 'required' },
-      hints: HINTS,
+      authenticatorSelection: {
+        userVerification: 'required',
+        residentKey: 'required',
+        ...(phone ? { authenticatorAttachment: 'cross-platform' } : {}),
+      },
+      hints: phone ? ['hybrid'] : HINTS,
       attestation: 'none',
       // PRF can only be enabled at creation; a credential made without it never gets it.
       extensions: { prf: {} },
@@ -60,6 +78,7 @@ export async function createPasskey(userName, displayName = userName) {
     prf: credential.getClientExtensionResults().prf?.enabled === true,
     // Which passkey manager made it, for the app's funnel: where PRF fails, by product.
     authenticator: aaguidOf(credential.response),
+    transports: transportsOf(credential.response.getTransports?.()),
   }
 }
 
@@ -72,7 +91,7 @@ export async function createPasskey(userName, displayName = userName) {
  * @returns {Promise<Signature>} `SIG_WA_…`
  */
 export async function signDigest(passkey, digest) {
-  const response = await assert(digest.array, [fromBase64Url(passkey.credentialId)])
+  const response = await assert(digest.array, [descriptorOf(passkey)])
   return createSignature(PublicKey.from(passkey.publicKey), response)
 }
 
@@ -99,7 +118,7 @@ async function assert(challenge, allowCredentials = []) {
     publicKey: {
       challenge,
       userVerification: 'required',
-      allowCredentials: allowCredentials.map((id) => ({ type: 'public-key', id })),
+      allowCredentials,
       hints: HINTS,
     },
   })
@@ -134,7 +153,7 @@ export async function assertWithPrf(passkey, salts, challenge = crypto.getRandom
     publicKey: {
       challenge,
       userVerification: 'required',
-      allowCredentials: passkey ? [{ type: 'public-key', id: fromBase64Url(passkey.credentialId) }] : [],
+      allowCredentials: passkey ? [descriptorOf(passkey)] : [],
       hints: HINTS,
       extensions: { prf: { eval: second ? { first, second } : { first } } },
     },

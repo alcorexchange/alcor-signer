@@ -69,3 +69,12 @@ test('quick lookup takes no passkey: the browser refuses a list of keys', async 
   await assert.rejects(assertWithPrf({ credentialId: 'AQID' }, ['alcor/v1/root'], undefined, { immediate: true }))
   assert.equal(asked.length, 0)
 })
+
+test('a known passkey goes with where it lives, and nothing the browser would not know', async () => {
+  const asked = browser([true, true])
+  await assertWithPrf({ credentialId: 'AQID', transports: ['internal', 'hybrid', 'PUB_WA_x'] }, ['alcor/v1/root'])
+  assert.deepEqual(asked[0].publicKey.allowCredentials[0].transports, ['internal', 'hybrid'])
+
+  await assertWithPrf({ credentialId: 'AQID' }, ['alcor/v1/root'])
+  assert.equal('transports' in asked[1].publicKey.allowCredentials[0], false)
+})
