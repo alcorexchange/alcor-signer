@@ -3526,7 +3526,7 @@ function noAccountScreen(passkey, reply, again, wantsSignup = null) {
         tone: 'amber',
         title: 'No account yet',
         text: wantsSignup
-          ? `No ${chain.name} account uses this passkey yet. Create one — a name and a first deposit — or import one you have in Anchor or another wallet.`
+          ? 'No account uses this passkey yet. Create one — a name and a first deposit — or import one you have in Anchor or another wallet.'
           : `No ${chain.name} account uses this passkey yet. Have one in Anchor or another wallet? Import it with its private key.`,
       }),
       // The key matters to an import (which account it goes on); to someone creating one, it is noise.
