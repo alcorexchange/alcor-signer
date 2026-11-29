@@ -3020,14 +3020,26 @@ function loginScreen(incoming) {
   const newTitle = making ? `Create ${making}` : 'Create your account'
 
   // Alcor's app can open a new account itself (`signup: true` in a plain sign-in): someone
-  // new who pressed Log in goes back to its sign-up, which makes the passkey with a name and
-  // a first deposit — not to a passkey with no account under it. The answer is a refusal
-  // with `signup`, the app's cue to open its sign-up; nothing is made or signed here.
+  // new who pressed Log in makes the account's keys right here, in this window, as a sign-up
+  // does (`create`), instead of meeting a passkey with no account under it, or a second
+  // window. New keys go back as a refusal with `signup` and the public keys — the app's cue
+  // to ask for a name and the first deposit; a passkey found with an account here is a login.
   const toSignup = request.signup === true && !create && !partner
-  const wantsSignup = () => {
-    reply({ ok: false, ...CANCELLED, error: 'Wants a new account', signup: true })
-    window.close()
-  }
+  const handBack = (result) =>
+    result?.ok && result.account === null
+      ? reply({
+          ok: false,
+          ...CANCELLED,
+          error: 'Wants a new account',
+          signup: true,
+          publicKey: result.publicKey,
+          credentialId: result.credentialId,
+          owner: result.owner,
+          key: result.key,
+          ...(result.wordsSaved ? { wordsSaved: true } : {}),
+        })
+      : reply(result)
+  const wantsSignup = () => loginScreen({ ...incoming, request: { ...request, create: true }, reply: handBack })
   const signupButton = (kind) => button('Create account', wantsSignup, kind)
 
   const noAccount = (passkey, owner) => {
