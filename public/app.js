@@ -117,7 +117,7 @@ import {
   rootFromSecret,
   rootFromWords,
 } from './root.js'
-import { NO_PRF, assertWithPrf, dropCredential, signDigest } from './passkey.js'
+import { NO_PRF, assertWithPrf, canAskImmediately, dropCredential, signDigest } from './passkey.js'
 import { proofDigest, proofFields, proofText, renameFields, renameText } from './message.js'
 import { discoverPasskey } from './discover.js'
 import { PrivateKey } from './vendor/wharfkit.js'
@@ -454,8 +454,9 @@ async function confirmKeyFlow(out, created, then, { words, report, onFail, onSta
 
 // `ownerOn` — a sign-up: the next free owner key on that network comes from the same
 // touch, while the root is still here. A node that does not answer gives null, and the
-// owner costs one more touch later.
-async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(failure(error)), ownerOn = null, report = () => {} } = {}) {
+// owner costs one more touch later. `immediate` — this device's passkeys only, without the
+// browser's own dialogs (`canAskImmediately`): none here is a `NotAllowedError` at once.
+async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(failure(error)), ownerOn = null, report = () => {}, immediate = false } = {}) {
   if (prompting) return
   prompting = true
   report('find')
@@ -463,7 +464,7 @@ async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(
 
   let root = null
   try {
-    const found = await discoverPasskey()
+    const found = await discoverPasskey({ immediate })
     root = found.root
 
     let owner = null
@@ -2951,9 +2952,10 @@ const canMakePasskeys = () => Boolean(globalThis.PublicKeyCredential && navigato
 // WebAuthn error's name when its prompt failed, and the AAGUID of the passkey manager that
 // made a new key — from fixed lists and a fixed shape. No keys, no ids, no messages: the
 // app may be compromised, and a partner gets the same. An AAGUID names a product.
-// `login` — the first screen of a browser with no keys; `accounts` — the list of this
-// browser's accounts; `noaccount` — a passkey with no account here.
-const PROGRESS_STEPS = new Set(['login', 'accounts', 'noaccount', 'signup', 'create', 'confirm', 'find', 'device', 'words'])
+// `login` — the first screen of a browser with no keys; `nopasskey` — the quick lookup
+// found no passkey on this device; `accounts` — the list of this browser's accounts;
+// `noaccount` — a passkey with no account here.
+const PROGRESS_STEPS = new Set(['login', 'nopasskey', 'accounts', 'noaccount', 'signup', 'create', 'confirm', 'find', 'device', 'words'])
 const WEBAUTHN_ERRORS = new Set(['NotAllowedError', 'InvalidStateError', 'NotSupportedError', 'SecurityError', 'AbortError', NO_PRF])
 const AAGUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -3147,6 +3149,11 @@ function loginScreen(incoming) {
   // No key cached here — usually a new device the passkey synced to, so lead with
   // signing in and offer a new key only if none came back. WebAuthn doesn't tell
   // "not found" from "cancelled" (privacy), so both get both buttons.
+  //
+  // Where the browser can look without dialogs of its own (`canAskImmediately`), the button
+  // looks on this device first: someone new no longer meets the device's "use a phone or a
+  // security key" — the window says there is no passkey here and offers to make one, with
+  // a phone's passkey a button away. A dismissed browser list reads the same: both buttons.
   if (!passkeys.length && !deviceKeys.length) {
     const first = (failed) =>
       screen({
@@ -3166,9 +3173,27 @@ function loginScreen(incoming) {
         ],
         actions: failed
           ? [button('Create a passkey', () => createNew(), 'primary'), button('Try again', lookup)]
-          : [button('Sign in with my passkey', lookup, 'primary')],
+          : [button('Sign in with my passkey', () => (canAskImmediately() ? lookupHere() : lookup()), 'primary')],
         links: [cancel],
       })
+
+    const noneHere = () => {
+      report('nopasskey')
+      screen({
+        body: [
+          state({
+            icon: ICONS.key,
+            title: `Sign in to ${from}`,
+            tagline: TAGLINE,
+            text: 'No Alcor Signer passkey on this device. New here? Create one. Made it on your phone? Use it from there.',
+          }),
+          seen,
+          out,
+        ],
+        actions: [button('Create a passkey', () => createNew(), 'primary'), button('Use a passkey from another device', lookup)],
+        links: [cancel],
+      })
+    }
 
     const lookup = () =>
       findKeyFlow(out, added, {
@@ -3177,6 +3202,18 @@ function loginScreen(incoming) {
         onFail: (error) => {
           first(error ?? new Error('Unknown error'))
           out.replaceChildren(...(error?.name === 'NotAllowedError' ? [] : [failure(error)]))
+        },
+      })
+
+    const lookupHere = () =>
+      findKeyFlow(out, added, {
+        ownerOn,
+        report,
+        immediate: true,
+        onFail: (error) => {
+          if (error?.name !== 'NotAllowedError') return out.replaceChildren(failure(error))
+          out.replaceChildren()
+          noneHere()
         },
       })
 

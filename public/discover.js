@@ -11,13 +11,16 @@ import { accountsEverywhere } from './sign.js'
 import { hostOf, presenceOf, signedDigest, webAuthnPublicKey } from './webauthn.js'
 
 /**
+ * `immediate` — this device's passkeys only, with no dialogs of the browser's own
+ * (`assertWithPrf`): a `NotAllowedError` at once when there is none.
+ *
  * One touch if the key is on some account. If not, the chain can't tell the candidates
  * apart, so a second touch with the same credential: the real key is common to both.
  *
  * @returns {Promise<{ passkey: { credentialId: string, publicKey: string, prf: boolean }, root: import('./root.js').Root }>}
  */
-export async function discoverPasskey() {
-  const first = await assertWithPrf(null, [ROOT_SALT])
+export async function discoverPasskey({ immediate = false } = {}) {
+  const first = await assertWithPrf(null, [ROOT_SALT], undefined, { immediate })
   const root = rootFromSecret(first.secrets[0])
 
   // The root is the caller's to wipe only once it is returned.

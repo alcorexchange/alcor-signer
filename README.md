@@ -306,7 +306,8 @@ an old window will not agree with a new app.
 
 Sign-in and sign-up (`login`, with or without `create: true`) send the app
 `vault:progress` on the way, with the same `reqId`: `step` (`login` — the first screen of
-a browser with no keys, `accounts` — the list of its accounts, `noaccount` — a passkey
+a browser with no keys, `nopasskey` — the quick lookup found no passkey on this device,
+`accounts` — the list of its accounts, `noaccount` — a passkey
 with no account on this network, `signup`, `create`, `confirm`, `find`, `device`,
 `words`); if that step's passkey prompt failed, `webauthn`, an error name from a list
 (`NotAllowedError`, `NoPrfError`, `InvalidStateError`, `NotSupportedError`,
@@ -466,6 +467,7 @@ public data: recovering a key from a signature, parsing. `PrivateKey.signDigest(
 | from the app, `kind: 'login'` | `loginScreen` | account choice, another passkey (any key of this origin, not only from another device), creation; before answering it shows who else holds the account (`whoElseControls`), except what the person saw and kept at import (`keptAtImport`: the old key if not removed, and "also has access"); hands out the public key, the chosen account and its signing mode, signs nothing |
 | from the app, `kind: 'enroll'` | `enrollScreen` | a passkey for an account of another wallet; the mode as a row (`modePicker`, Fast by default); hands out the keys, their wallet sets them |
 | from the app, `kind: 'settings'` | `settingsScreen` | the account from the app's menu: signing mode (the same `signingPanel`), recovery words, "All accounts" to home; no passkey removal here, on purpose; the mode goes to the app when the window closes |
+| from the app, `kind: 'login'`, no keys on the device | `loginScreen` | "Sign in to <app>", the button "Sign in with my passkey". Where the browser can look without dialogs of its own (`canAskImmediately`: `getClientCapabilities().immediateGet`, Chrome 149+), the button asks this device only (`uiMode: 'immediate'`): no passkey here — or the browser's list dismissed, or incognito, where it always says no — is a `NotAllowedError` at once, and instead of the device's "use a phone or a security key" the window says there is no Alcor Signer passkey on this device: "Create a passkey" and "Use a passkey from another device" (the ordinary prompt, with the phone by QR). A key the quick lookup found without PRF is asked once more the ordinary way before the device counts as one without PRF. Other browsers: the ordinary prompt at once; after it fails, "Create a passkey" and "Try again" |
 | from the app, a key with no account | `noAccountScreen` | "no account" + the key to open it with |
 | from the app, `kind: 'login'` + `create: true`, no keys on the device | `loginScreen` | "New <network> account": the main button "Create a passkey", the link "I already have a passkey". The button's label follows the state (`onState`): after a failure "Try again"; key made, confirmation cancelled: "Confirm the passkey", and instead of "I already have a passkey" at the bottom, "Make a new passkey instead"; the device's passkey gave no PRF: calm text without red, the main button "Continue without a passkey", the link "Use a passkey on my phone" (the same passkey prompt, where the phone is by QR). The browser remembers it (localStorage `alcor-vault-no-prf`, a flag with no data) and starts the next sign-up the same way; a key confirmed with PRF clears the flag. The person already chose "create" in the app, and the window does not send them looking for a key that does not exist: the system's "no keys" or a QR in answer to "Sign up" read as broken. A search that returned nothing (or was cancelled: WebAuthn does not tell them apart) leaves the same screen with a short line. Any passkey failure during creation adds "Continue without a passkey" under the error |
 | sign-up without a passkey | `deviceKeyFlow` → `wordsScreen` | After a passkey failure the row "Continue without a passkey" leads straight to the words: the row itself already said what it is, the rest are facts under the words. The screen with three tiles (`deviceKeyScreen`) appears only in a browser without WebAuthn, where the person has seen nothing yet. The key and the master key (`makeDeviceKey`) are made in memory, the words from the master key are shown with "Back to passkey" and Cancel; the "I saved" tick sits in the bottom panel next to Continue, not below the fold. Only after it the key is kept (`keepDeviceKey`) and the app gets `ok: true, publicKey` (`PUB_R1_`), `credentialId: null`, `owner` (K1 from the words, index 0), `key: 'device'`, `wordsSaved: true`. Closed the window on the words: nothing is left. A second sign-up on the same network hands out the same key |
@@ -857,6 +859,11 @@ code.
 
 ## Pitfalls
 
+- **PRF is not taken at creation**, even where the browser offers it (`prf.eval` in
+  `create`, Chrome 147 on Windows): the root must be the one every later assertion gives.
+  A passkey manager that answers differently at creation (one such Apple bug has been
+  reported) would put an owner key on the account that its 24 words never bring back.
+  So a new key costs two prompts, the second one a plain assertion.
 - `localhost`, `[::1]` and `127.0.0.1` are **three different origins**. The list is in
   `ENVIRONMENTS.dev` (`chain.js`); the symptom of a mismatch is "the request never
   arrived".

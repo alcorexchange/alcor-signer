@@ -4,6 +4,21 @@
 import { PublicKey } from './vendor/wharfkit.js'
 import { aaguidOf, createPublic, createSignature } from './webauthn.js'
 
+// What the browser offers first: a passkey on this device, then one on a phone over a QR
+// code. A security key — the "USB key" option of the Windows dialog that reads as "you
+// need a device you don't have" — is left to the end. Advisory: a browser may ignore it.
+const HINTS = ['client-device', 'hybrid']
+
+// Whether the browser can look for a passkey without dialogs of its own (`uiMode:
+// 'immediate'`, Chrome 149+): none here → it says so at once, and the window offers a new
+// passkey instead of the device's "use a phone or a security key". Asked once, at load.
+let immediateGet = false
+globalThis.PublicKeyCredential?.getClientCapabilities?.().then(
+  (capabilities) => (immediateGet = capabilities?.immediateGet === true),
+  () => {}
+)
+export const canAskImmediately = () => immediateGet
+
 // ES256 / P-256, the only algorithm Antelope accepts: an authenticator without it should
 // fail at creation, not hand out a credential that never becomes a key.
 const ES256 = -7
@@ -30,6 +45,7 @@ export async function createPasskey(userName, displayName = userName) {
       },
       pubKeyCredParams: [{ type: 'public-key', alg: ES256 }],
       authenticatorSelection: { userVerification: 'required', residentKey: 'required' },
+      hints: HINTS,
       attestation: 'none',
       // PRF can only be enabled at creation; a credential made without it never gets it.
       extensions: { prf: {} },
@@ -84,6 +100,7 @@ async function assert(challenge, allowCredentials = []) {
       challenge,
       userVerification: 'required',
       allowCredentials: allowCredentials.map((id) => ({ type: 'public-key', id })),
+      hints: HINTS,
     },
   })
 
@@ -101,10 +118,15 @@ async function assert(challenge, allowCredentials = []) {
  *
  * `passkey = null` accepts any discoverable credential: a new device with no cache yet.
  *
+ * `immediate` — only this device's passkeys and no dialogs of the browser's own
+ * (`canAskImmediately`): none here, or the person dismissed the browser's list, is a
+ * `NotAllowedError` at once. Only with `passkey = null`: the browser refuses a list.
+ *
  * @returns {Promise<{ credentialId: string, userHandle: Uint8Array | null, response: AuthenticatorAssertionResponse, secrets: Uint8Array[] }>}
  */
-export async function assertWithPrf(passkey, salts, challenge = crypto.getRandomValues(new Uint8Array(32))) {
+export async function assertWithPrf(passkey, salts, challenge = crypto.getRandomValues(new Uint8Array(32)), { immediate = false } = {}) {
   assertSupported()
+  if (immediate && passkey) throw new Error('An immediate lookup takes no passkey')
 
   const [first, second] = salts.map((salt) => (typeof salt === 'string' ? new TextEncoder().encode(salt) : salt))
 
@@ -113,8 +135,10 @@ export async function assertWithPrf(passkey, salts, challenge = crypto.getRandom
       challenge,
       userVerification: 'required',
       allowCredentials: passkey ? [{ type: 'public-key', id: fromBase64Url(passkey.credentialId) }] : [],
+      hints: HINTS,
       extensions: { prf: { eval: second ? { first, second } : { first } } },
     },
+    ...(immediate ? { uiMode: 'immediate' } : {}),
   })
 
   if (!assertion) throw new Error('Passkey assertion returned no credential')
@@ -122,9 +146,12 @@ export async function assertWithPrf(passkey, salts, challenge = crypto.getRandom
   const results = assertion.getClientExtensionResults().prf?.results
   const secrets = [results?.first, results?.second].filter(Boolean).map((value) => new Uint8Array(value))
 
-  // Never return empty: without PRF there is no root and no fast sign key (ADR-0010 §2).
   if (secrets.length < salts.length) {
     for (const secret of secrets) secret.fill(0)
+    // The quick lookup found the key but brought no PRF: that says nothing about the
+    // passkey yet, so it is asked once more the ordinary way, by its id.
+    if (immediate) return assertWithPrf({ credentialId: toBase64Url(new Uint8Array(assertion.rawId)) }, salts, challenge)
+    // Never return empty: without PRF there is no root and no fast sign key (ADR-0010 §2).
     throw noPrfError(NO_PRF_DEVICE)
   }
 
