@@ -488,7 +488,9 @@ async function confirmKeyFlow(out, created, then, { words, report, onFail, onSta
 // touch, while the root is still here. A node that does not answer gives null, and the
 // owner costs one more touch later. `immediate` — this device's passkeys only, without the
 // browser's own dialogs (`canAskImmediately`): none here is a `NotAllowedError` at once.
-async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(failure(error)), ownerOn = null, report = () => {}, immediate = false } = {}) {
+// `proveOn` — a sign-in: the owner keys on the passkey's accounts there are checked against
+// the 24 words with this touch (`provenOwners`), so picking an account costs no second one.
+async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(failure(error)), ownerOn = null, proveOn = null, report = () => {}, immediate = false } = {}) {
   if (prompting) return
   prompting = true
   report('find')
@@ -498,6 +500,12 @@ async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(
   try {
     const found = await discoverPasskey({ immediate })
     root = found.root
+
+    // A node that did not answer proves nothing: the sign-in asks for the touch then.
+    if (proveOn) {
+      out.replaceChildren(status('Looking up your accounts'))
+      for (const key of await ownerKeysOnAccounts(root, proveOn, found.passkey).catch(() => [])) provenOwners.add(key)
+    }
 
     let owner = null
     if (ownerOn) {
@@ -3089,7 +3097,7 @@ function loginScreen(incoming) {
           { report }
         )
   const ownerOn = create ? chain : null
-  const findOther = () => findKeyFlow(out, added, { ownerOn, report })
+  const findOther = () => findKeyFlow(out, added, { ownerOn, proveOn: chain, report })
 
   // A sign-up in a browser with no keys: the person chose "create" in the app, so the
   // window leads with it. A key synced from elsewhere is one link away; a lookup that
@@ -3137,6 +3145,7 @@ function loginScreen(incoming) {
         () =>
           findKeyFlow(out, added, {
             ownerOn,
+            proveOn: chain,
             report,
             onFail: (error) =>
               out.replaceChildren(error?.name === 'NotAllowedError' ? note('No passkey came back. New here? Create one.') : failure(error)),
@@ -3289,6 +3298,7 @@ function loginScreen(incoming) {
     const lookup = () =>
       findKeyFlow(out, added, {
         ownerOn,
+        proveOn: chain,
         report,
         onFail: (error) => {
           first(error ?? new Error('Unknown error'))
@@ -3299,6 +3309,7 @@ function loginScreen(incoming) {
     const lookupHere = () =>
       findKeyFlow(out, added, {
         ownerOn,
+        proveOn: chain,
         report,
         immediate: true,
         onFail: (error) => {
@@ -3462,7 +3473,7 @@ async function whoElseControls(entry, work) {
   const kept = new Set(cachedValue('kept', id) ?? [])
   const isKept = (permission, other) => kept.has(seenId(entry.name, permission.name, other))
 
-  const ours = await ourKeys()
+  const ours = await ourKeys([...provenOwners])
   const unknown = permissions.flatMap((permission) =>
     permission.keys.map(({ key }) => key).filter((key) => !ours.has(key) && !isKept(permission, { id: key }))
   )
@@ -3504,6 +3515,16 @@ async function keysFromPasskey(entry, keys, work) {
     fastSecret.fill(0)
     forgetRoot(root)
   }
+}
+
+// Owner keys this window derived from a root while it was at hand. Public keys only, and only
+// in memory: a key in here is ours whatever any node says later.
+const provenOwners = new Set()
+
+async function ownerKeysOnAccounts(root, on, passkey) {
+  const accounts = await accountsOn(on, [passkey])
+  const permissions = (await Promise.all(accounts.map((entry) => agreedPermissions(on, entry.name)))).flat()
+  return permissions.flatMap((permission) => permission.keys.map(({ key }) => key)).filter((key) => isOwnerKeyOf(root, on, key))
 }
 
 function isOwnerKeyOf(root, on, publicKey) {
