@@ -120,6 +120,7 @@ import {
 import { NO_PRF, assertWithPrf, canAskImmediately, dropCredential, signDigest } from './passkey.js'
 import { proofDigest, proofFields, proofText, renameFields, renameText } from './message.js'
 import { discoverPasskey } from './discover.js'
+import { hasOwnerKeys, readyOwnerKey, rememberOwnerKeys } from './owners.js'
 import { PrivateKey } from './vendor/wharfkit.js'
 import {
   accountsForKey,
@@ -403,11 +404,13 @@ async function createKeyFlow(
   if (unconfirmed && findPasskey(unconfirmed.publicKey)) unconfirmed = null
   if (unconfirmed) return confirmKeyFlow(out, unconfirmed, then, { words, report, onFail, onState, resetLink })
   prompting = true
+  // The root's PRF from the creating touch itself, where the browser gives it: no second touch.
+  let secret = null
   report('create')
   out.replaceChildren(status(phone ? 'Scan the QR code with your phone and confirm there' : 'Creating the key — confirm with your passkey'))
 
   try {
-    unconfirmed = await makePasskey({ phone })
+    ;({ passkey: unconfirmed, secret } = await makePasskey({ phone, salt: ROOT_SALT }))
   } catch (error) {
     report('create', error)
     if (error?.name === 'NotSupportedError' && !phone) {
@@ -424,19 +427,20 @@ async function createKeyFlow(
   } finally {
     prompting = false
   }
-  return confirmKeyFlow(out, unconfirmed, then, { words, report, onFail, onState, resetLink })
+  return confirmKeyFlow(out, unconfirmed, then, { words, report, onFail, onState, resetLink, secret })
 }
 
-// The second prompt. One without PRF never works here, so the device is asked to drop it.
-async function confirmKeyFlow(out, created, then, { words, report, onFail, onState, resetLink }) {
-  if (prompting) return
+// The second prompt — none when the creating touch brought the root's PRF (`secret`).
+// One without PRF never works here, so the device is asked to drop it.
+async function confirmKeyFlow(out, created, then, { words, report, onFail, onState, resetLink, secret = null }) {
+  if (prompting) return secret?.fill(0)
   prompting = true
   report('confirm', undefined, created.authenticator)
-  out.replaceChildren(status(words ? 'One more confirmation — it unlocks your recovery phrase' : 'One more confirmation — it unlocks your new key'))
+  if (!secret) out.replaceChildren(status(words ? 'One more confirmation — it unlocks your recovery phrase' : 'One more confirmation — it unlocks your new key'))
 
   let root
   try {
-    root = await rootFromPasskey(created)
+    root = secret ? rootFromSecret(secret) : await rootFromPasskey(created)
   } catch (error) {
     report('confirm', error, created.authenticator)
     if (error?.name === NO_PRF) {
@@ -477,6 +481,7 @@ async function confirmKeyFlow(out, created, then, { words, report, onFail, onSta
   try {
     forgetOnHome(() => forgetRoot(root))
     const passkey = rememberPasskey({ ...created, prf: true })
+    rememberOwnerKeys(passkey, root)
     if (words) wordsScreen(root, { next: () => then(passkey, root) })
     else then(passkey, root)
   } catch (error) {
@@ -488,9 +493,7 @@ async function confirmKeyFlow(out, created, then, { words, report, onFail, onSta
 // touch, while the root is still here. A node that does not answer gives null, and the
 // owner costs one more touch later. `immediate` — this device's passkeys only, without the
 // browser's own dialogs (`canAskImmediately`): none here is a `NotAllowedError` at once.
-// `proveOn` — a sign-in: the owner keys on the passkey's accounts there are checked against
-// the 24 words with this touch (`provenOwners`), so picking an account costs no second one.
-async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(failure(error)), ownerOn = null, proveOn = null, report = () => {}, immediate = false } = {}) {
+async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(failure(error)), ownerOn = null, report = () => {}, immediate = false } = {}) {
   if (prompting) return
   prompting = true
   report('find')
@@ -500,12 +503,7 @@ async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(
   try {
     const found = await discoverPasskey({ immediate })
     root = found.root
-
-    // A node that did not answer proves nothing: the sign-in asks for the touch then.
-    if (proveOn) {
-      out.replaceChildren(status('Looking up your accounts'))
-      for (const key of await ownerKeysOnAccounts(root, proveOn, found.passkey).catch(() => [])) provenOwners.add(key)
-    }
+    rememberOwnerKeys(found.passkey, root)
 
     let owner = null
     if (ownerOn) {
@@ -2851,11 +2849,6 @@ function importConfirm(passkey, on, privateKey, publicKey, found, flow = null) {
 
       for (const { secret, scope, n } of hotKeys) await adoptHotKey(secret, scope, n)
       for (const name of names) markPicked(on.chainId, name)
-      // The person saw these and kept them, so sign-in does not warn about them again.
-      for (const name of names) {
-        const oldKey = removeOld ? [] : ['owner', on.permission].map((permission) => seenId(name, permission, { id: publicKey }))
-        keptAtImport(on, name, [...[...seen].filter((id) => id.startsWith(`${name}@`)), ...oldKey])
-      }
 
       // Go straight back unless there is a note to show.
       if (flow?.reply) {
@@ -3140,7 +3133,7 @@ function loginScreen(incoming) {
           { report }
         )
   const ownerOn = create ? chain : null
-  const findOther = () => findKeyFlow(out, added, { ownerOn, proveOn: chain, report })
+  const findOther = () => findKeyFlow(out, added, { ownerOn, report })
 
   // A sign-up in a browser with no keys: the person chose "create" in the app, so the
   // window leads with it. A key synced from elsewhere is one link away; a lookup that
@@ -3188,7 +3181,6 @@ function loginScreen(incoming) {
         () =>
           findKeyFlow(out, added, {
             ownerOn,
-            proveOn: chain,
             report,
             onFail: (error) =>
               out.replaceChildren(error?.name === 'NotAllowedError' ? note('No passkey came back. New here? Create one.') : failure(error)),
@@ -3341,7 +3333,6 @@ function loginScreen(incoming) {
     const lookup = () =>
       findKeyFlow(out, added, {
         ownerOn,
-        proveOn: chain,
         report,
         onFail: (error) => {
           first(error ?? new Error('Unknown error'))
@@ -3352,7 +3343,6 @@ function loginScreen(incoming) {
     const lookupHere = () =>
       findKeyFlow(out, added, {
         ownerOn,
-        proveOn: chain,
         report,
         immediate: true,
         onFail: (error) => {
@@ -3367,33 +3357,17 @@ function loginScreen(incoming) {
     return
   }
 
-  // The user picks the account, not the app: one passkey can sign for several.
-  // Who else controls it is shown before the app gets it. The level is best-effort.
+  // The user picks the account, not the app: one passkey can sign for several. Other keys on
+  // the account are not asked about: like any wallet, the account's keys are the person's
+  // business (decided 2026-12-04). The level is best-effort.
   const signIn = (entry) =>
     attempt({
       title: `Log in to ${from}`,
       sub: chain.name,
-      busy: `Checking who controls ${entry.name}`,
+      busy: `Logging in as ${entry.name}`,
       back: again,
       cancel,
       run: async (work) => {
-        const { authority, strangers } = await whoElseControls(entry, work)
-        if (strangers.length) {
-          const yes = await confirmDialog({
-            icon: ICONS.alert,
-            tone: 'amber',
-            title: `Other keys also control ${entry.name}`,
-            text:
-              'Fine if they are yours: a wallet you imported or linked, or Alcor Signer on another device. ' +
-              'If you don’t recognise one, go back — whoever holds it can take everything on the account.',
-            details: holderList(holderRows(strangers)),
-            confirm: 'They are mine — continue',
-            cancel: 'Back',
-          })
-          if (!yes) return again()
-        }
-        rememberValue('trusted', accountId(entry.chain.chainId, entry.name), authority)
-
         // The mode steers Alcor's iframe; a partner has none.
         const level = partner ? null : await (entry.device ? deviceLevel(entry) : signingLevel(entry)).catch(() => null)
         const { publicKey, credentialId = null } = entry.passkey ?? entry.device
@@ -3405,18 +3379,20 @@ function loginScreen(incoming) {
   const newPasskeyTile = () =>
     tile({
       icon: ICONS.plus,
-      title: signsUp ? 'Create account with a new passkey' : 'Create a new key',
-      sub: signsUp ? 'A separate passkey just for it' : 'For a different account',
+      title: signsUp ? 'Create account' : 'Create a new key',
+      sub: signsUp ? 'With a new passkey' : 'For a different account',
       aside: icon(ICONS.chevron, 14),
       // A sign-up whose new passkey fails can still go on without one.
       onclick: () => createNew(create ? { onFail: () => offerWithoutPasskey(out, () => browserKey(again)) } : {}),
     })
+  // One way to create where a passkey is here: a second "Create account" that only differs by
+  // making one more passkey read as the same thing twice, and nobody here needs that.
   const ownPasskeyTile = () =>
     signsUp && passkeys.length
       ? tile({
           icon: ICONS.plus,
           title: 'Create account',
-          sub: passkeys.length === 1 ? 'On your passkey — no new one to make' : 'On one of your passkeys — no new one to make',
+          sub: passkeys.length === 1 ? 'With your passkey — one confirmation' : 'With one of your passkeys — one confirmation',
           aside: icon(ICONS.chevron, 14),
           onclick: () => withPickedPasskey(passkeys, 'Create account', openOn, { back: again }),
         })
@@ -3453,7 +3429,6 @@ function loginScreen(incoming) {
                     }),
                 })
               : null,
-            own ? newPasskeyTile() : null,
           ]),
         ]),
         out,
@@ -3512,88 +3487,6 @@ function loginScreen(incoming) {
   }
 }
 
-/**
- * Who besides the person controls an account they are signing in to.
- *
- * Anyone can put our public key on an account of theirs, and the account factory's memo
- * shows our keys before the account exists: our passkey on active under a stranger's owner
- * looks on chain just like an account linked from Anchor. Only the person knows a linked
- * wallet is theirs, and only the 24 words tell an owner key of ours from a stranger's. So
- * keys this browser doesn't hold cost one touch, and whatever is still not ours after it
- * is shown. What the person kept at import (`keptAtImport`) was shown then and is not
- * asked again. An authority checked once is remembered until it changes.
- *
- * @returns {Promise<{ authority: string, strangers: string[] }>} `strangers` for people
- */
-async function whoElseControls(entry, work) {
-  const id = accountId(entry.chain.chainId, entry.name)
-  const permissions = await agreedPermissions(entry.chain, entry.name)
-  const authority = JSON.stringify(permissions)
-  if (cachedValue('trusted', id) === authority) return { authority, strangers: [] }
-
-  const kept = new Set(cachedValue('kept', id) ?? [])
-  const isKept = (permission, other) => kept.has(seenId(entry.name, permission.name, other))
-
-  const ours = await ourKeys([...provenOwners])
-  const unknown = permissions.flatMap((permission) =>
-    permission.keys.map(({ key }) => key).filter((key) => !ours.has(key) && !isKept(permission, { id: key }))
-  )
-  // A browser key has no passkey to ask: its own owner is already in `ours`.
-  if (unknown.length && entry.passkey) for (const key of await keysFromPasskey(entry, new Set(unknown), work)) ours.add(key)
-
-  const strangers = permissions.flatMap((permission) =>
-    othersOn(permission, ours)
-      .filter((other) => !isKept(permission, other))
-      .map((other) => ({ permission: permission.name, other }))
-  )
-  return { authority, strangers }
-}
-
-/** `seenId`s an import showed or left on the account by choice; sign-in doesn't ask about them again. */
-function keptAtImport(on, name, ids) {
-  const id = accountId(on.chainId, name)
-  rememberValue('kept', id, [...new Set([...(cachedValue('kept', id) ?? []), ...ids])])
-}
-
-/**
- * Which of `keys` come from this passkey: owner keys of its 24 words, or fast sign slots of
- * this account, made on another device. One touch gives both, through two PRF salts.
- */
-async function keysFromPasskey(entry, keys, work) {
-  work.replaceChildren(status('Confirm with your passkey — it checks the keys on the account against your 24 words'))
-  const fastScope = scopeOf(entry.chain, entry.name, entry.chain.permission)
-  const {
-    secrets: [rootSecret, fastSecret],
-  } = await assertWithPrf(entry.passkey, [ROOT_SALT, hotSalt(fastScope)])
-  let root = null
-
-  try {
-    root = rootFromSecret(rootSecret)
-    const fast = new Set((await hotCandidates(fastSecret)).map((candidate) => candidate.publicKey))
-    return [...keys].filter((key) => fast.has(key) || isOwnerKeyOf(root, entry.chain, key))
-  } finally {
-    rootSecret.fill(0)
-    fastSecret.fill(0)
-    forgetRoot(root)
-  }
-}
-
-// Owner keys this window derived from a root while it was at hand. Public keys only, and only
-// in memory: a key in here is ours whatever any node says later.
-const provenOwners = new Set()
-
-async function ownerKeysOnAccounts(root, on, passkey) {
-  const accounts = await accountsOn(on, [passkey])
-  const permissions = (await Promise.all(accounts.map((entry) => agreedPermissions(on, entry.name)))).flat()
-  return permissions.flatMap((permission) => permission.keys.map(({ key }) => key)).filter((key) => isOwnerKeyOf(root, on, key))
-}
-
-function isOwnerKeyOf(root, on, publicKey) {
-  const key = publicKey.startsWith('PUB_K1_') ? ownerKeyOf(root, on, publicKey) : null
-  key?.privateKey.data.array.fill(0)
-  return Boolean(key)
-}
-
 const pick = ({ face, title, sub, onclick }) =>
   el('button', { className: 'pick', disabled: !onclick, onclick }, [
     face,
@@ -3643,6 +3536,7 @@ function noAccountScreen(passkey, reply, again, wantsSignup = null) {
 async function nextOwnerOf(passkey, on) {
   const root = await rootFromPasskey(passkey)
   try {
+    rememberOwnerKeys(passkey, root)
     return (await nextFreeIndex(root, on)).publicKey
   } finally {
     forgetRoot(root)
@@ -3697,7 +3591,9 @@ function handKeysScreen({ passkey, owner, from, reply, back }) {
 // `create`: a signed-in person opens one more account under a passkey they already have.
 // Nothing is signed: the reply is the passkey for active and the next free owner key from
 // its words, so the same 24 words bring back every account the passkey made. The app pays
-// the factory from the account it is signed in with.
+// the factory from an account it is signed in with.
+// The owner key is one prepared at the last touch (`owners.js`) when one is still free:
+// then Continue is a click. Otherwise a touch opens the words for it, as before.
 function createScreen({ request, reply }) {
   const out = stack([])
   const from = appName(request.appOrigin)
@@ -3712,7 +3608,17 @@ function createScreen({ request, reply }) {
   }
 
   // A used index would share an owner key between accounts: the first free one, asked of the chain.
-  const use = (passkey) =>
+  const use = async (passkey) => {
+    if (hasOwnerKeys(passkey, chain)) {
+      out.replaceChildren(status('Picking the owner key'))
+      const ready = await readyOwnerKey(passkey, chain)
+      if (ready) return send(out, passkey, ready)
+      out.replaceChildren()
+    }
+    return withTouch(passkey)
+  }
+
+  const withTouch = (passkey) =>
     attempt({
       title: title(),
       sub: `Requested by ${from}`,
@@ -3768,7 +3674,19 @@ function createScreen({ request, reply }) {
   const primary = findPasskey(String(request.publicKey ?? '')) ?? passkeys[0]
   const others = passkeys.filter((passkey) => passkey !== primary)
 
-  const main = () =>
+  const main = () => {
+    const go = button(
+      hasOwnerKeys(primary, chain) ? 'Continue' : 'Continue with passkey',
+      async () => {
+        go.disabled = true
+        try {
+          await use(primary)
+        } finally {
+          go.disabled = false
+        }
+      },
+      'primary'
+    )
     screen({
       body: [
         pageTitle(title(), `${from} opens it with this passkey · nothing is signed here`),
@@ -3776,9 +3694,10 @@ function createScreen({ request, reply }) {
         note('Owner comes from the same 24 words as your other accounts — one backup for all of them.'),
         out,
       ],
-      actions: [button('Continue with passkey', () => use(primary), 'primary')],
+      actions: [go],
       links: [['Use a different key', alternatives], cancel],
     })
+  }
 
   const alternatives = () =>
     screen({
@@ -3826,11 +3745,11 @@ function backupScreen({ request, reply }) {
 
 /**
  * Whether a factory account is ours alone: owner and active and nothing else, owner the
- * owner key alone, active the owner key alone (as the digits-only memo opens it) or the
- * passkey alone (finished before). The memo is public before the deposit lands, so anyone
- * can open an account with our key on it next to their own, or under their own owner.
+ * owner key alone, active the owner key alone (as the digits-only memo opens it) or as a
+ * finish leaves it (`finishedActive`). The memo is public before the deposit lands, so
+ * anyone can open an account with our key on it next to their own, or under their own owner.
  */
-function onlyOurs(permissions, owner, passkey) {
+function onlyOurs(permissions, owner, passkey, fast = null) {
   const ownerAuth = permissions.find((entry) => entry.name === 'owner')
   const active = permissions.find((entry) => entry.name === 'active')
   return (
@@ -3838,15 +3757,33 @@ function onlyOurs(permissions, owner, passkey) {
     ownerAuth?.parent === '' &&
     active?.parent === 'owner' &&
     onlyKey(ownerAuth, owner) &&
-    (onlyKey(active, owner) || onlyKey(active, passkey))
+    (onlyKey(active, owner) || finishedActive(active, passkey, fast))
+  )
+}
+
+// Active as a finish leaves it: the passkey alone, or with this browser's fast sign key.
+// Any other key next to the passkey is no proof the account is ours.
+function finishedActive(active, passkey, fast) {
+  if (onlyKey(active, passkey)) return true
+  const keys = active?.keys.map((entry) => entry.key).sort() ?? []
+  return (
+    Boolean(fast) &&
+    active.threshold === 1 &&
+    active.accounts.length === 0 &&
+    active.waits.length === 0 &&
+    active.keys.every((entry) => entry.weight === 1) &&
+    keys.length === 2 &&
+    keys.join() === [passkey, fast].sort().join()
   )
 }
 
 // `finish`: an account the app opened with the owner key alone — the account factory's
 // digits-only memo (exchanges, and every deposit address to WAX and XPR) carries one K1
 // for both owner and active. It reads as the account's first sign-in: one screen, one
-// click, one passkey touch — the owner key, derived from the root again, puts the passkey
-// on active in its place, and the app signs in. After that the account is an ordinary login.
+// click, one passkey touch. That touch brings the 24 words and the fast key's secret: the
+// owner key from the words puts the passkey — and the fast key, with Fast or Auto chosen —
+// on active in its place, and the words are offered right after, so the app does not ask
+// for them later. After that the account is an ordinary login.
 function finishScreen({ request, reply }) {
   const from = appName(request.appOrigin)
   const name = String(request.account ?? '')
@@ -3856,6 +3793,7 @@ function finishScreen({ request, reply }) {
   const device = passkey ? null : findDeviceKey(String(request.publicKey ?? ''))
   const key = passkey ?? device
   const cancel = cancelLink(reply)
+  const partner = isPartner(request.appOrigin)
 
   // Name and key come from the app and reach the screen and the transaction.
   if (!ANTELOPE_NAME.test(name) || !owner.startsWith('PUB_K1_')) {
@@ -3867,27 +3805,87 @@ function finishScreen({ request, reply }) {
     return
   }
 
-  const ownerRoot = async (work) => {
-    if (device) return deviceRoot(device.publicKey)
-    work.replaceChildren(status('Confirm with your passkey — it unlocks the owner key'))
-    return rootFromPasskey(passkey)
-  }
+  const scope = scopeOf(chain, name, 'active')
+  // The mode steers Alcor's iframe; a partner has none, and its account signs with the passkey.
+  let choice = device ? 'fast' : partner ? 'passkey' : 'fast'
+  const answer = (out, extra = {}) =>
+    replyAndClose(reply, out, { ok: true, publicKey: key.publicKey, credentialId: passkey?.credentialId ?? null, account: name, level: partner ? null : choice, ...extra })
 
-  const putKeyOnActive = async (work, active) => {
-    const root = await ownerRoot(work)
+  const notOurs = () =>
+    new Error(
+      `${name} on ${chain.name} is not only yours: a key or account other than ${shortKey(owner)} ` +
+        `and your ${device ? 'browser key' : 'passkey'} can control it, and would take whatever you put there. Nothing was signed.`
+    )
+
+  const putOnActive = (ownerKey, active, add) =>
+    submitWith(chain, withKey(ownerKey.privateKey), [editKeysAction(name, 'active', active, { add, remove: [owner], by: 'owner' })], { known: add })
+
+  // A browser key has no passkey and no words to show here: its words came with it.
+  const finishDevice = async (work, active) => {
+    const root = await deviceRoot(device.publicKey)
     let ownerKey = null
-
     try {
       ownerKey = ownerKeyOf(root, chain, owner)
-      if (!ownerKey) throw new Error(`${shortKey(owner)} is not from ${device ? 'this browser key’s' : 'this passkey’s'} 24 words`)
-
-      work.replaceChildren(status(device ? 'Putting this browser’s key on active' : 'Putting your passkey on active'))
-      const action = editKeysAction(name, 'active', active, { add: [key.publicKey], remove: [owner], by: 'owner' })
-      await submitWith(chain, withKey(ownerKey.privateKey), [action], { known: [key.publicKey] })
+      if (!ownerKey) throw new Error(`${shortKey(owner)} is not from this browser key’s 24 words`)
+      work.replaceChildren(status('Putting this browser’s key on active'))
+      await putOnActive(ownerKey, active, [device.publicKey])
     } finally {
       ownerKey?.privateKey.data.array.fill(0)
       forgetRoot(root)
     }
+    answer(work)
+  }
+
+  const finishPasskey = async (work, active) => {
+    work.replaceChildren(status('Confirm with your passkey'))
+    const {
+      secrets: [rootSecret, fastSecret],
+    } = await assertWithPrf(passkey, [ROOT_SALT, hotSalt(scope)])
+    let root = null
+    let ownerKey = null
+    let words = false
+
+    try {
+      root = rootFromSecret(rootSecret)
+      ownerKey = ownerKeyOf(root, chain, owner)
+      if (!ownerKey) throw new Error(`${shortKey(owner)} is not from this passkey’s 24 words`)
+
+      const slot = choice === 'passkey' ? null : (await hotCandidates(fastSecret))[randomSlot(scope)]
+      work.replaceChildren(status('Putting your passkey on active'))
+      await putOnActive(ownerKey, active, [passkey.publicKey, ...(slot ? [slot.publicKey] : [])])
+
+      if (slot) {
+        await adoptHotKey(fastSecret, scope, slot.n)
+        if (choice === 'auto') await setAutoSign(scope, true)
+      }
+      rememberValue('levels', accountId(chain.chainId, name), choice)
+      markPicked(chain.chainId, name)
+
+      words = true
+      savePhrase(root)
+    } finally {
+      rootSecret.fill(0)
+      fastSecret.fill(0)
+      ownerKey?.privateKey.data.array.fill(0)
+      if (!words) forgetRoot(root)
+    }
+  }
+
+  // The words come from the touch that just finished the account: no second one. "Later"
+  // leaves them to the app's reminder, as before.
+  const savePhrase = (root) => {
+    forgetOnHome(() => forgetRoot(root))
+    const done = (out, extra) => {
+      forgetRoot(root)
+      answer(out, extra)
+    }
+    const later = stack([])
+    wordsScreen(root, {
+      title: 'Save your recovery phrase',
+      sub: `${name} is ready. These words bring it back if you lose this passkey`,
+      links: [['Later', () => done(later)]],
+      next: (out) => done(out, { wordsSaved: true }),
+    })
   }
 
   const finish = () =>
@@ -3900,24 +3898,15 @@ function finishScreen({ request, reply }) {
       run: async (work) => {
         const permissions = await agreedPermissions(chain, name)
         const active = permissions.find((entry) => entry.name === 'active')
-        if (!onlyOurs(permissions, owner, key.publicKey)) {
-          throw new Error(
-            `${name} on ${chain.name} is not only yours: a key or account other than ${shortKey(owner)} ` +
-              `and your ${device ? 'browser key' : 'passkey'} can control it, and would take whatever you put there. Nothing was signed.`
-          )
+        const fastHere = passkey ? await loadHotKey(scope) : null
+        if (!onlyOurs(permissions, owner, key.publicKey, fastHere?.publicKey)) throw notOurs()
+
+        // Already finished by an earlier window that closed before replying: nothing to sign.
+        if (!onlyKey(active, owner)) {
+          if (passkey) choice = fastHere ? (fastHere.auto ? 'auto' : 'fast') : 'passkey'
+          return answer(work)
         }
-
-        // Already there when an earlier window finished it and closed before replying.
-        if (!onlyKey(active, key.publicKey)) await putKeyOnActive(work, active)
-
-        // A new account has no fast sign key yet: a passkey signs every time, a browser key on a click.
-        replyAndClose(reply, work, {
-          ok: true,
-          publicKey: key.publicKey,
-          credentialId: passkey?.credentialId ?? null,
-          account: name,
-          level: device ? 'fast' : 'passkey',
-        })
+        return device ? finishDevice(work, active) : finishPasskey(work, active)
       },
     })
 
@@ -3933,6 +3922,19 @@ function finishScreen({ request, reply }) {
           ? `Log in to ${from} with it. This first time, this browser starts signing for ${name} — nothing moves.`
           : `Log in to ${from} with it. This first time, your passkey starts signing for ${name} — one confirmation, nothing moves.`,
       }),
+      // The same switch as on a signing screen, chosen before the one touch that sets it up.
+      passkey && !partner
+        ? card([
+            modePicker({
+              label: 'signing mode',
+              options: levelOptions(),
+              current: 'passkey',
+              chosen: choice,
+              note: (level) => (level === 'auto' ? AUTO_NOTICE : ''),
+              onpick: (level) => (choice = level),
+            }),
+          ])
+        : null,
       disclosure('Technical details', [
         card([
           field('account', mono(name)),
@@ -3946,8 +3948,6 @@ function finishScreen({ request, reply }) {
   })
 }
 
-// The vault signs nothing here: it hands public keys (passkey, optional fast key) to the
-// app's wallet, which adds them in one transaction (ADR-0010 §6).
 function enrollScreen({ request, reply }) {
   const out = stack([])
   const from = appName(request.appOrigin)

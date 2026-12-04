@@ -15,10 +15,11 @@ const creationName = () =>
 export const passkeyLabel = (passkey) => passkey.name ?? `Passkey …${passkey.publicKey.slice(-6)}`
 
 // Create a passkey but do NOT store it: it is cached only once PRF derived a root (ADR-0010 §2).
-// `phone` — on a phone over a QR code (`createPasskey`).
-export async function makePasskey({ phone = false } = {}) {
+// `phone` — on a phone over a QR code; `salt` — PRF from this same touch, when the browser gives it (`createPasskey`).
+export async function makePasskey({ phone = false, salt = null } = {}) {
   const name = creationName()
-  return { ...(await createPasskey(name, 'Alcor', { phone })), name }
+  const { passkey, secret } = await createPasskey(name, 'Alcor', { phone, salt })
+  return { passkey: { ...passkey, name }, secret }
 }
 
 export const savePasskeys = (list) => localStorage.setItem(PASSKEYS, JSON.stringify(list))

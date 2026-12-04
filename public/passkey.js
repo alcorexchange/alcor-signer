@@ -41,10 +41,14 @@ const ES256 = -7
  * `PUB_WA_` (verified = 2), which the chain checks exactly, so assertions must ask the same.
  * `residentKey: 'required'` makes the credential discoverable for one-touch sign-in.
  * `phone` — made on a phone over a QR code: where this device's own passkeys cannot hold one.
+ * `salt` — PRF asked at creation already. Where the browser gives it (Chrome, Safari 18,
+ * Android), `secret` is what a later touch with the same salt gives — verified, as every
+ * touch here — and the caller needs no second one; elsewhere `secret` is null. Kept apart
+ * from `passkey`, which is cached.
  *
- * @returns {Promise<{credentialId: string, publicKey: string, prf: boolean, authenticator: string | null, transports: string[]}>}
+ * @returns {Promise<{ passkey: {credentialId: string, publicKey: string, prf: boolean, authenticator: string | null, transports: string[]}, secret: Uint8Array | null }>}
  */
-export async function createPasskey(userName, displayName = userName, { phone = false } = {}) {
+export async function createPasskey(userName, displayName = userName, { phone = false, salt = null } = {}) {
   assertSupported()
 
   const credential = await navigator.credentials.create({
@@ -66,19 +70,24 @@ export async function createPasskey(userName, displayName = userName, { phone = 
       hints: phone ? ['hybrid'] : HINTS,
       attestation: 'none',
       // PRF can only be enabled at creation; a credential made without it never gets it.
-      extensions: { prf: {} },
+      extensions: { prf: salt ? { eval: { first: new TextEncoder().encode(salt) } } : {} },
     },
   })
 
   if (!credential) throw new Error('Passkey creation returned no credential')
 
+  const prf = credential.getClientExtensionResults().prf
+  const first = prf?.results?.first
   return {
-    credentialId: toBase64Url(new Uint8Array(credential.rawId)),
-    publicKey: createPublic(credential.response).toString(),
-    prf: credential.getClientExtensionResults().prf?.enabled === true,
-    // Which passkey manager made it, for the app's funnel: where PRF fails, by product.
-    authenticator: aaguidOf(credential.response),
-    transports: transportsOf(credential.response.getTransports?.()),
+    passkey: {
+      credentialId: toBase64Url(new Uint8Array(credential.rawId)),
+      publicKey: createPublic(credential.response).toString(),
+      prf: prf?.enabled === true || Boolean(first),
+      // Which passkey manager made it, for the app's funnel: where PRF fails, by product.
+      authenticator: aaguidOf(credential.response),
+      transports: transportsOf(credential.response.getTransports?.()),
+    },
+    secret: first ? new Uint8Array(first) : null,
   }
 }
 

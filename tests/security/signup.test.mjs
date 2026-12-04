@@ -25,10 +25,17 @@ function fakes(overrides = {}) {
     button: (label, onclick) => ({ button: label, onclick }),
     forgetOnHome: () => {},
     forgetRoot: () => {},
+    rememberOwnerKeys: () => {},
     wordsScreen: () => {},
+    ROOT_SALT: 'alcor/v1/root',
     makePasskey: async () => {
       calls.make++
-      return { credentialId: 'cred-1', publicKey: 'PUB_WA_test' }
+      return { passkey: { credentialId: 'cred-1', publicKey: 'PUB_WA_test' }, secret: null }
+    },
+    rootFromSecret: (secret) => {
+      calls.root.push(`secret:${secret.length}`)
+      secret.fill(0)
+      return { words: [], master: {} }
     },
     rootFromPasskey: async (created) => {
       calls.root.push(created.credentialId)
@@ -36,6 +43,7 @@ function fakes(overrides = {}) {
     },
     rememberPasskey: (passkey) => {
       calls.remembered.push(passkey.publicKey)
+      calls.rememberedRecords = [...(calls.rememberedRecords ?? []), passkey]
       return passkey
     },
     dropCredential: (id) => calls.dropped.push(id),
@@ -214,4 +222,19 @@ test('sign-in and sign-up: the app hears step names, error names and an AAGUID, 
     { step: 'confirm' },
     { step: 'find', webauthn: 'other' },
   ])
+})
+
+test('sign-up: a creation that brings the PRF needs no second prompt, and the secret is never remembered', async () => {
+  const secret = new Uint8Array(32).fill(7)
+  const { flows, calls, out, report, then } = fakes((calls) => ({
+    makePasskey: async () => {
+      calls.make++
+      return { passkey: { credentialId: 'cred-1', publicKey: 'PUB_WA_test' }, secret }
+    },
+  }))
+  await flows.createKeyFlow(out, then, { words: false, report })
+  assert.deepEqual(calls.root, ['secret:32'])
+  assert.deepEqual(calls.then, ['PUB_WA_test'])
+  assert.ok(secret.every((byte) => byte === 0))
+  assert.ok(calls.rememberedRecords.every((record) => !('secret' in record) && !Object.values(record).some((value) => value instanceof Uint8Array)))
 })
