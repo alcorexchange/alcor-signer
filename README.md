@@ -467,7 +467,7 @@ public data: recovering a key from a signature, parsing. `PrivateKey.signDigest(
 | "Private key" (Recovery phrase on home and in the `settings` window, on a ticked account) | `coverageSection` | the account's key from the 24 words in WIF (`5…`) for Anchor and cleos: derived again from the words already shown, with no second touch, the private half wiped at once. An account not from the words has no button. The passkey and the Fast sign key are never exported. The words are already shown on this screen, a key from them adds nothing; the backup the app asks for (`kind: 'backup'`) has no button (`exportKeys`) |
 | "Replace passkey" | `withPickedPasskey` → `replaceKeyScreen` | with several passkeys, a key choice first; the screen names the key being replaced, its accounts and the order of passkey prompts; a new key and new words, moving this key's accounts (§8) |
 | "Restore with recovery phrase" | `restoreScreen` | 24 words → accounts → who else has access (nodes agree): browser keys to remove (`PUB_R1_`) as a list, other permissions as "Remove" checkboxes, off by default → a new key → the move (§8). Access changed after the screen: that account does not move |
-| from the app, `kind: 'login'` | `loginScreen` | account choice, another passkey (any key of this origin, not only from another device), creation; before answering it shows who else holds the account (`whoElseControls`), except what the person saw and kept at import (`keptAtImport`: the old key if not removed, and "also has access"); hands out the public key, the chosen account and its signing mode, signs nothing |
+| from the app, `kind: 'login'` | `loginScreen` | account choice, then other options: creation first — where the app opens accounts itself (`signup: true` or `create: true`), "Create account" on a passkey already here (`nextOwnerOf`: one touch, the next free owner of its words, no new passkey; the sign-up answer goes back as for a new key), and "Create account with a new passkey" last; else "Create a new key" first, another passkey (any key of this origin, not only from another device), import; before answering it shows who else holds the account (`whoElseControls`), except what the person saw and kept at import (`keptAtImport`: the old key if not removed, and "also has access"); hands out the public key, the chosen account and its signing mode, signs nothing |
 | from the app, `kind: 'enroll'` | `enrollScreen` | a passkey for an account of another wallet; the mode as a row (`modePicker`, Fast by default); hands out the keys, their wallet sets them |
 | from the app, `kind: 'settings'` | `settingsScreen` | the account from the app's menu: signing mode (the same `signingPanel`), recovery words, "All accounts" to home; no passkey removal here, on purpose; the mode goes to the app when the window closes |
 | from the app, `kind: 'login'`, no keys on the device | `loginScreen` | "Log in to <app>", the button "Log in with my passkey". Where the browser can look without dialogs of its own (`canAskImmediately`: `getClientCapabilities().immediateGet`, Chrome 149+), the button asks this device only (`uiMode: 'immediate'`): no passkey here — or the browser's list dismissed, or incognito, where it always says no — is a `NotAllowedError` at once, and instead of the device's "use a phone or a security key" the window says there is no Alcor Signer passkey on this device: "Create a passkey" and "Use a passkey from another device" (the ordinary prompt, with the phone by QR). A key the quick lookup found without PRF is asked once more the ordinary way before the device counts as one without PRF. Other browsers: the ordinary prompt at once; after it fails, "Create a passkey" and "Try again". When Alcor's app opens new accounts itself (`signup: true` in the request, never for a partner), "Create a passkey" becomes "Create account" here and on `noAccountScreen` (which then drops the passkey's key card), and the first screen has it as a second button: the same window turns into the sign-up (`create: true`: a passkey, the phone, or a key in the browser) and answers with the new account's public keys in a refusal, `ok: false, rejected: true, signup: true, publicKey, credentialId, owner, key`; the app keeps them as an account in the making and asks for the name and the first deposit — one window, not a second one. A passkey found there with an account is an ordinary login. The app takes that answer only to a sign-in that offered it (`popup.ts`) |
@@ -707,12 +707,17 @@ A new account starts with Fast: the factory puts one passkey into active, so on 
 signing screen the switch stands on Fast until the person has chosen a mode for the
 account in this browser (`picked` in `cache.js`; chosen on the signing screen, the
 switch in settings, import, enroll). The first signature goes with the passkey, and the
-browser key is added right after in its own transaction: a second touch. Left it on
-Passkey: that is a choice, not offered again. A node did not answer: not offered.
+browser key is added right after in its own transaction (`enableFastSign`). The touch
+that signed the trade also brings the 24 words: when their owner key signs for owner
+alone, it signs that transaction, with no second touch. An owner not from the words
+(linked from another wallet), or nodes that did not agree on it: the passkey signs it, a
+second touch. Left it on Passkey: that is a choice, not offered again. A node did not
+answer: not offered.
 
 Fast ↔ Auto is local, with no transaction. Auto has no limits and no expiry on
 purpose: it is turned off by the same switch. No level but the passkey signs a
-permission change (`assertAllowedFromApp`, `requiresPasskey`).
+permission change (`assertAllowedFromApp`, `requiresPasskey`); the owner key that turns
+Fast sign on comes from that passkey's touch, inside the Signer.
 
 Without the window Auto signs only Alcor trades (`isAlcorTrade` in `summary.js`): a
 whitelist, not "any Alcor contract":

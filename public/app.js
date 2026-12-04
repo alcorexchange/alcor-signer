@@ -1329,23 +1329,33 @@ function randomSlot(scope, except = []) {
  * adopted without a transaction; otherwise a random one is added. The key is stored
  * only after the node accepts the transaction.
  *
- * `derived` is a scope secret from the touch that signed the trade; the caller wipes it.
+ * One touch brings two secrets: the fast key's and the 24 words. When the owner key from
+ * those words signs for owner alone, it adds the fast key — no second touch for that
+ * transaction. Otherwise the passkey signs it. `secrets` — `[fast, root]` from the touch
+ * that signed the trade; both are wiped here.
  *
  * @returns {Promise<string | null>} txid, or null when the key was already on chain
  */
-async function enableFastSign(entry, derived = null) {
-  const auth = await agreedAuthority(entry.chain, entry.name, entry.permission)
-  if (!auth) throw new Error(`${entry.name} has no ${entry.permission} permission on ${entry.chain.name}`)
-
-  // The passkey adds the key itself, so it must be able to sign alone.
-  if (!signsAlone(auth, entry.passkey.publicKey)) {
-    throw new Error(`The passkey alone cannot sign for ${entry.name}@${entry.permission} — link it again to raise its weight`)
-  }
-
+async function enableFastSign(entry, secrets = null) {
   const scope = scopeOfEntry(entry)
-  const secret = derived ?? (await hotSecret(entry.passkey, scope))
+  let [secret, rootSecret] = secrets ?? [null, null]
+  let ownerKey = null
 
   try {
+    // Read before the touch: the words stay only while the owner key is derived.
+    const [auth, ownerAuth] = await Promise.all([
+      agreedAuthority(entry.chain, entry.name, entry.permission),
+      agreedAuthority(entry.chain, entry.name, 'owner').catch(() => null),
+    ])
+    if (!auth) throw new Error(`${entry.name} has no ${entry.permission} permission on ${entry.chain.name}`)
+
+    // The passkey adds the key itself, so it must be able to sign alone.
+    if (!signsAlone(auth, entry.passkey.publicKey)) {
+      throw new Error(`The passkey alone cannot sign for ${entry.name}@${entry.permission} — link it again to raise its weight`)
+    }
+
+    if (!secret) [secret, rootSecret] = (await assertWithPrf(entry.passkey, [hotSalt(scope), ROOT_SALT])).secrets
+
     const candidates = await hotCandidates(secret)
     const onChain = new Set(auth.keys.map((onAccount) => onAccount.key))
     const present = candidates.find((candidate) => onChain.has(candidate.publicKey))
@@ -1355,18 +1365,33 @@ async function enableFastSign(entry, derived = null) {
       return null
     }
 
+    ownerKey = ownerAuth && rootSecret ? soleOwnerKey(rootSecret, entry.chain, ownerAuth) : null
     const next = candidates[randomSlot(scope)]
-    const txid = await submit(
-      entry.chain,
-      entry.passkey,
-      [editKeysAction(entry.name, entry.permission, auth, { add: [next.publicKey] })],
-      { known: [next.publicKey] }
-    )
+    const action = editKeysAction(entry.name, entry.permission, auth, { add: [next.publicKey], ...(ownerKey ? { by: 'owner' } : {}) })
+    const sign = ownerKey ? withKey(ownerKey.privateKey) : withPasskey(entry.passkey)
+    const txid = await submitWith(entry.chain, sign, [action], { known: [next.publicKey] })
 
     await adoptHotKey(secret, scope, next.n)
     return txid
   } finally {
-    secret.fill(0)
+    secret?.fill(0)
+    rootSecret?.fill(0)
+    ownerKey?.privateKey.data.array.fill(0)
+  }
+}
+
+// The owner key of these 24 words that signs for owner alone, or null — an account linked
+// from another wallet has a stranger's owner. The words are wiped before this returns.
+function soleOwnerKey(rootSecret, on, ownerAuth) {
+  const root = rootFromSecret(rootSecret)
+  try {
+    for (const { key } of ownerAuth.keys) {
+      const found = key.startsWith('PUB_K1_') && signsAlone(ownerAuth, key) ? ownerKeyOf(root, on, key) : null
+      if (found) return found
+    }
+    return null
+  } finally {
+    forgetRoot(root)
   }
 }
 
@@ -3054,6 +3079,21 @@ function loginScreen(incoming) {
   // came from would only offer the same row again. One passkey touch derives the owner.
   const createOn = (passkey) => handKeysScreen({ passkey, owner: null, from, reply: handBack, back: again })
   const signupButton = (kind) => button('Create account', wantsSignup, kind)
+  // A passkey already here takes one more account: no new passkey, the next owner of its words.
+  const signsUp = create || toSignup
+  const openOn = (passkey, back) =>
+    attempt({
+      title: newTitle,
+      sub: chain.name,
+      busy: 'Confirm with your passkey — picking the owner key',
+      back,
+      cancel,
+      run: async (work) => {
+        const owner = await nextOwnerOf(passkey, chain)
+        const { publicKey, credentialId } = passkey
+        replyAndClose(create ? reply : handBack, work, { ok: true, publicKey, credentialId, account: null, owner, level: null, key: 'passkey' })
+      },
+    })
 
   const noAccount = (passkey, owner) => {
     if (create) return handKeysScreen({ passkey, owner, from, reply, back: again })
@@ -3074,11 +3114,12 @@ function loginScreen(incoming) {
   // A new passkey is a new root: its first owner slot is free on every network.
   // With `create` it has no account anywhere, so its keys go straight back — no lookup,
   // no words: the app asks for those once the account holds funds (`backup`).
-  const newKeys = (passkey, root) => {
+  // `answer` — `reply` for a sign-up, `handBack` for one started from a Log in window.
+  const newKeys = (answer) => (passkey, root) => {
     try {
       const owner = ownerPublicKey(root, chain, 0)
       const { publicKey, credentialId } = passkey
-      replyAndClose(reply, out, { ok: true, publicKey, credentialId, account: null, owner, level: null, key: 'passkey' })
+      replyAndClose(answer, out, { ok: true, publicKey, credentialId, account: null, owner, level: null, key: 'passkey' })
     } catch (error) {
       out.replaceChildren(failure(error))
     } finally {
@@ -3087,8 +3128,10 @@ function loginScreen(incoming) {
   }
   const createNew = (options = {}) =>
     create
-      ? createKeyFlow(out, newKeys, { words: false, report, ...options })
-      : createKeyFlow(
+      ? createKeyFlow(out, newKeys(reply), { words: false, report, ...options })
+      : toSignup
+        ? createKeyFlow(out, newKeys(handBack), { words: false, report, ...options })
+        : createKeyFlow(
           out,
           (passkey, root) => {
             forgetRoot(root)
@@ -3358,14 +3401,38 @@ function loginScreen(incoming) {
       },
     })
 
-  const draw = (label, rows, actions = []) =>
-    screen({
+  // Built per draw: a DOM node lives in one place.
+  const newPasskeyTile = () =>
+    tile({
+      icon: ICONS.plus,
+      title: signsUp ? 'Create account with a new passkey' : 'Create a new key',
+      sub: signsUp ? 'A separate passkey just for it' : 'For a different account',
+      aside: icon(ICONS.chevron, 14),
+      // A sign-up whose new passkey fails can still go on without one.
+      onclick: () => createNew(create ? { onFail: () => offerWithoutPasskey(out, () => browserKey(again)) } : {}),
+    })
+  const ownPasskeyTile = () =>
+    signsUp && passkeys.length
+      ? tile({
+          icon: ICONS.plus,
+          title: 'Create account',
+          sub: passkeys.length === 1 ? 'On your passkey — no new one to make' : 'On one of your passkeys — no new one to make',
+          aside: icon(ICONS.chevron, 14),
+          onclick: () => withPickedPasskey(passkeys, 'Create account', openOn, { back: again }),
+        })
+      : null
+
+  const draw = (label, rows, actions = []) => {
+    const own = ownPasskeyTile()
+    return screen({
       body: [
         pageTitle(`Log in to ${from}`, `${chain.name} · nothing is signed and nothing moves`),
         seen,
         section(label, [stack(rows, { tight: true })]),
         section('other options', [
           options([
+            // Creation first: someone here for a new account should not have to read past the rest.
+            own ?? newPasskeyTile(),
             tile({
               icon: ICONS.phone,
               title: 'Use another passkey',
@@ -3386,14 +3453,7 @@ function loginScreen(incoming) {
                     }),
                 })
               : null,
-            tile({
-              icon: ICONS.plus,
-              title: 'Create a new key',
-              sub: 'For a different account',
-              aside: icon(ICONS.chevron, 14),
-              // A sign-up whose new passkey fails can still go on without one.
-              onclick: () => createNew(create ? { onFail: () => offerWithoutPasskey(out, () => browserKey(again)) } : {}),
-            }),
+            own ? newPasskeyTile() : null,
           ]),
         ]),
         out,
@@ -3401,6 +3461,7 @@ function loginScreen(incoming) {
       actions,
       links: [cancel],
     })
+  }
 
   listAccounts()
 
@@ -3577,6 +3638,17 @@ function noAccountScreen(passkey, reply, again, wantsSignup = null) {
 
 // `login` with `create`: the vault signs nothing, the app opens the account itself with
 // these public keys. Owner comes from the root, so the 24 words bring the account back.
+// One more account under a passkey: the first free owner key of its words, asked of the
+// chain — a used one would share an owner between accounts. One touch; nothing is signed.
+async function nextOwnerOf(passkey, on) {
+  const root = await rootFromPasskey(passkey)
+  try {
+    return (await nextFreeIndex(root, on)).publicKey
+  } finally {
+    forgetRoot(root)
+  }
+}
+
 function handKeysScreen({ passkey, owner, from, reply, back }) {
   const out = stack([])
   const redraw = () => handKeysScreen({ passkey, owner, from, reply, back })
@@ -3585,12 +3657,7 @@ function handKeysScreen({ passkey, owner, from, reply, back }) {
   // did not answer then. A passkey from before may own accounts through its root: the next free slot.
   const deriveOwner = async () => {
     out.replaceChildren(status('Confirm with your passkey — picking the owner key'))
-    const root = await rootFromPasskey(passkey)
-    try {
-      return (await nextFreeIndex(root, chain)).publicKey
-    } finally {
-      forgetRoot(root)
-    }
+    return nextOwnerOf(passkey, chain)
   }
 
   const go = button(
@@ -3652,14 +3719,7 @@ function createScreen({ request, reply }) {
       busy: 'Confirm with your passkey — picking the owner key',
       back: again,
       cancel,
-      run: async (work) => {
-        const root = await rootFromPasskey(passkey)
-        try {
-          send(work, passkey, (await nextFreeIndex(root, chain)).publicKey)
-        } finally {
-          forgetRoot(root)
-        }
-      },
+      run: async (work) => send(work, passkey, await nextOwnerOf(passkey, chain)),
     })
 
   // A passkey from elsewhere brings its owner from the same touch; a node that did not answer costs one more.
@@ -4256,15 +4316,15 @@ async function confirmScreen({ request, reply }) {
       ]
     : []
 
-  // With fast or auto chosen, the same touch derives the browser key secret too,
-  // so turning it on needs no second prompt.
-  let fastSecret = null
+  // With fast or auto chosen, the same touch brings the browser key's secret and the 24
+  // words, whose owner key puts it on the account: turning it on needs no second prompt.
+  let fastSecrets = null
   const signWithPasskey = async (next) => {
     if (next === 'passkey') return signTransaction(passkey, built.transaction, built.chainId)
 
-    const salt = hotSalt(scopeOfEntry(entry))
-    const { signed, secrets } = await signTransactionWithPrf(passkey, built.transaction, built.chainId, [salt])
-    fastSecret = secrets[0]
+    const salts = [hotSalt(scopeOfEntry(entry)), ROOT_SALT]
+    const { signed, secrets } = await signTransactionWithPrf(passkey, built.transaction, built.chainId, salts)
+    fastSecrets = secrets
     return signed
   }
   const sign = (next) =>
@@ -4340,20 +4400,16 @@ async function confirmScreen({ request, reply }) {
       )
     }
 
-    // The secret is good for one attempt; a retry asks for the passkey again.
-    let derived = fastSecret
-    fastSecret = null
+    // The secrets are good for one attempt (`enableFastSign` wipes them); a retry asks for the passkey again.
+    let derived = fastSecrets
+    fastSecrets = null
 
     afterwards(
       next === 'auto' ? 'Turning on auto sign' : 'Turning on fast sign',
       async () => {
-        const secret = derived
+        const secrets = derived
         derived = null
-        try {
-          await enableFastSign(entry, secret)
-        } finally {
-          secret?.fill(0)
-        }
+        await enableFastSign(entry, secrets)
         await setAutoSign(scopeOfEntry(entry), next === 'auto')
         remember(next)
       },
