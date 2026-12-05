@@ -6,7 +6,8 @@
 
 import { p256 } from './vendor/wharfkit.js'
 import { assertWithPrf } from './passkey.js'
-import { ROOT_SALT, forgetRoot, rootFromSecret } from './root.js'
+import { CHAINS } from './chain.js'
+import { ROOT_SALT, forgetFoundKeys, forgetRoot, rootAccounts, rootFromSecret } from './root.js'
 import { accountsEverywhere } from './sign.js'
 import { hostOf, presenceOf, signedDigest, webAuthnPublicKey } from './webauthn.js'
 
@@ -44,6 +45,60 @@ export async function discoverPasskey({ immediate = false } = {}) {
     if (!publicKey) throw new Error('Could not recognise this passkey. Try again.')
 
     return { passkey: { credentialId: first.credentialId, publicKey, prf: true }, root }
+  } catch (error) {
+    forgetRoot(root)
+    throw error
+  }
+}
+
+/**
+ * Which accounts a passkey holds, in one touch: any passkey of this origin, picked in the
+ * system's prompt. For a passkey this Signer does not know yet (`passkeysScreen`), so unlike
+ * `discoverPasskey` there is no second touch: a passkey on no account needs no exact key
+ * to be called one with no accounts. Accounts are those with the passkey on a permission
+ * and those with an owner key from its 24 words.
+ *
+ * @returns {Promise<{
+ *   credentialId: string,
+ *   passkey: { credentialId: string, publicKey: string, prf: true } | null,
+ *   accounts: { chain, name: string }[],
+ *   failed: string[],
+ *   root: import('./root.js').Root,
+ * }>} `touched` — called once the touch is in, before the networks are asked;
+ *   `passkey` — only when the chain told its key (it is on some account); `failed` —
+ *   names of networks that did not answer; `root` is the caller's to wipe
+ */
+export async function identifyPasskey({ touched = () => {} } = {}) {
+  const touch = await assertWithPrf(null, [ROOT_SALT])
+  const root = rootFromSecret(touch.secrets[0])
+  touched()
+
+  try {
+    const failedIds = new Set()
+    const [byKey, byRoot] = await Promise.all([
+      Promise.all(recoverWebAuthnKeys(touch.response).map(async (key) => ({ key, accounts: await accountsEverywhere(key, failedIds) }))),
+      rootAccounts(root),
+    ])
+    forgetFoundKeys(byRoot.accounts)
+
+    // Both candidates on accounts never happens by chance; if it does, neither is trusted.
+    const used = byKey.filter((entry) => entry.accounts.length)
+    const real = used.length === 1 ? used[0] : null
+
+    const accounts = new Map()
+    for (const { chain, name } of [...(real?.accounts ?? []), ...byRoot.accounts]) {
+      accounts.set(`${chain.chainId} ${name}`, { chain, name })
+    }
+
+    const failedById = Object.values(CHAINS).filter((chain) => failedIds.has(chain.chainId)).map((chain) => chain.name)
+
+    return {
+      credentialId: touch.credentialId,
+      passkey: real ? { credentialId: touch.credentialId, publicKey: real.key, prf: true } : null,
+      accounts: [...accounts.values()],
+      failed: [...new Set([...failedById, ...byRoot.failed])],
+      root,
+    }
   } catch (error) {
     forgetRoot(root)
     throw error

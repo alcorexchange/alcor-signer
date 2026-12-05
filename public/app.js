@@ -70,10 +70,13 @@ import {
   forgetPasskey,
   loadPasskeys,
   makePasskey,
+  PASSKEY_NAME_MAX,
   passkeyLabel,
+  systemNameOf,
   pendingMoveOf,
   rememberMove,
   rememberPasskey,
+  setPasskeyName,
 } from './keys.js'
 import {
   HOT_KEY_SLOTS,
@@ -119,7 +122,7 @@ import {
 } from './root.js'
 import { NO_PRF, assertWithPrf, canAskImmediately, dropCredential, signDigest } from './passkey.js'
 import { proofDigest, proofFields, proofText, renameFields, renameText } from './message.js'
-import { discoverPasskey } from './discover.js'
+import { discoverPasskey, identifyPasskey } from './discover.js'
 import { hasOwnerKeys, readyOwnerKey, rememberOwnerKeys } from './owners.js'
 import { PrivateKey } from './vendor/wharfkit.js'
 import {
@@ -1598,12 +1601,12 @@ const submit = (on, passkey, actions, options) => submitWith(on, withPasskey(pas
 
 // ─────────────────────────────────────────────── keys
 
-// Words and replacement belong to one passkey: with several on this device the person
-// picks it, never the first one in the cache.
+// Security leads to the passkeys: their words, replacing one and naming it all start from
+// the passkey itself, so no flow asks "which passkey?" on its own. A replace that stopped
+// halfway stays in sight here until it is finished.
 const securitySection = (passkeys) =>
   section('security', [
     options([
-      // A replace that stopped halfway stays in sight until it is finished.
       ...passkeys.flatMap((passkey) => {
         const next = pendingMoveOf(passkey)
         return next
@@ -1620,20 +1623,16 @@ const securitySection = (passkeys) =>
           : []
       }),
       tile({
-        icon: ICONS.words,
-        title: 'Recovery phrase',
+        icon: ICONS.key,
+        title: passkeys.length === 1 ? 'Your passkey' : 'Passkeys',
+        sub: 'Recovery phrase, replace, rename',
         aside: icon(ICONS.chevron, 14),
-        onclick: () => withPickedPasskey(passkeys, 'Recovery phrase', (passkey, back) => phraseScreen(passkey, { back, done: homeScreen, exportKeys: true })),
-      }),
-      tile({
-        icon: ICONS.swap,
-        title: 'Replace passkey',
-        aside: icon(ICONS.chevron, 14),
-        onclick: () => withPickedPasskey(passkeys, 'Replace passkey', (passkey, back) => replaceKeyScreen(passkey, { back })),
+        onclick: () => passkeysScreen(),
       }),
     ]),
   ])
 
+// A pick before a flow that is not about one passkey yet (an import, a new account).
 function withPickedPasskey(passkeys, title, then, { back = homeScreen } = {}) {
   if (passkeys.length === 1) return then(passkeys[0], back)
 
@@ -1659,20 +1658,247 @@ function withPickedPasskey(passkeys, title, then, { back = homeScreen } = {}) {
   pick()
 }
 
+// The passkeys this Signer knows, each with its accounts: no prompt, the list is the cache
+// and the chain. Ones with accounts first (by the cache, so rows never jump), empty ones
+// after. A passkey not in the list is found with one prompt. `notice` — what the last
+// action did; the line is a live region, so it is announced too.
+// `focus` — the passkey whose screen was just left: keyboard focus goes back to its row.
+function passkeysScreen({ notice = null, focus = null } = {}) {
+  const out = stack(notice ? [note(notice)] : [])
+  out.setAttribute('role', 'status')
+  const passkeys = loadPasskeys()
+  const held = (passkey) => (fromCache([passkey]).length ? 0 : 1)
+  const ordered = passkeys.map((passkey, index) => ({ passkey, index })).sort((a, b) => held(a.passkey) - held(b.passkey) || a.index - b.index)
+
+  screen({
+    body: [
+      pageTitle('Passkeys', 'The ones this Signer knows, and the accounts on each'),
+      card(
+        ordered.map(({ passkey }) => {
+          const row = tile({
+            icon: ICONS.key,
+            title: passkeyLabel(passkey),
+            sub: passkeySub(passkey),
+            aside: icon(ICONS.chevron, 14),
+            onclick: () => passkeyScreen(passkey),
+          })
+          if (passkey.publicKey === focus) queueMicrotask(() => row.focus())
+          return row
+        })
+      ),
+      out,
+    ],
+    links: [['Check a passkey not listed here', () => checkUnlisted(out)]],
+    back: () => homeScreen(),
+  })
+}
+
+// Its accounts, and the name the system's prompt shows when the one here differs from it:
+// that name is how a row is matched to the prompt.
+function passkeySub(passkey) {
+  const prompt = promptLine(passkey)
+  return prompt ? el('span', { className: 'tile-lines' }, [accountsLine(passkey), prompt]) : accountsLine(passkey)
+}
+
+function promptLine(passkey) {
+  const system = systemNameOf(passkey)
+  return system && system !== passkeyLabel(passkey) ? el('span', { className: 'tile-note', textContent: `In the passkey prompt: ${system}` }) : null
+}
+
+// A passkey a replace moves to, or moves from, is part of that move until it ends.
+const inMove = (passkey) =>
+  Boolean(pendingMoveOf(passkey)) || loadPasskeys().some((other) => pendingMoveOf(other)?.publicKey === passkey.publicKey)
+
+// One passkey: its accounts and everything done to it. Signs nothing by itself.
+function passkeyScreen(passkey) {
+  const again = () => passkeyScreen(findPasskey(passkey.publicKey) ?? passkey)
+  const next = pendingMoveOf(passkey)
+  const head = pageTitle(passkeyLabel(passkey), promptLine(passkey)?.textContent)
+  // The rows to come are a name line over a network line, no avatar: the skeleton is the same shape.
+  const accounts = stack([card([tile({ title: skeleton(170, 13), sub: skeleton(56, 10) })])], { tight: true })
+  const forgetSlot = stack([])
+  const replace = tile({
+    icon: ICONS.swap,
+    title: 'Replace passkey',
+    sub: 'Move its accounts to a new passkey and new words',
+    aside: icon(ICONS.chevron, 14),
+    onclick: () => replaceKeyScreen(passkey, { back: again }),
+  })
+  // Nothing to move off an empty passkey. Decided by the cache first, so the row does not
+  // vanish under the pointer once the chain answers; a silent network keeps it.
+  const movable = (count, silent = false) => Boolean(next) || count > 0 || silent
+  replace.hidden = !movable(fromCache([passkey]).length)
+  // Edits in place, so no chevron: nothing opens.
+  const rename = tile({
+    icon: ICONS.pencil,
+    title: 'Rename',
+    sub: 'A name for this Signer. The passkey prompt keeps its own',
+    onclick: () => editName(),
+    className: 'rename-tile',
+  })
+
+  accountsOf(passkey).then(({ entries, silent }) => {
+    accounts.replaceChildren(
+      entries.length
+        ? // A line per network: nine accounts on their own rows pushed the actions below the fold.
+          card(byChain(entries).map(([network, group]) => tile({ title: group.map((entry) => entry.name).join(', '), sub: network.name })))
+        : note(silent.length ? 'None found so far.' : 'No accounts on any network.'),
+      ...silent.map((name) => banner('warn', `${name} did not answer — its accounts are not listed.`))
+    )
+    replace.hidden = !movable(entries.length, silent.length > 0)
+    // Forgetting drops it from this list only: the passkey stays on the device, and
+    // "Check a passkey not listed here" brings it back. Offered for an empty one alone,
+    // never while a network is silent or a replace moves to or from it.
+    if (entries.length || silent.length || inMove(passkey)) return
+    forgetSlot.replaceChildren(
+      card([
+        tile({
+          icon: ICONS.ban,
+          title: 'Forget this passkey',
+          sub: 'Removes it from this list only. It stays in your passkey manager — delete it there if you no longer need it',
+          onclick: () => {
+            const label = passkeyLabel(passkey)
+            forgetPasskey(passkey.publicKey)
+            passkeysScreen({ notice: `Forgot ${label}. It is still in your passkey manager; "Check a passkey not listed here" brings it back.` })
+          },
+        }),
+      ])
+    )
+  })
+
+  function editName() {
+    const input = el('input', {
+      className: 'field-input name-input',
+      value: passkeyLabel(passkey),
+      maxLength: PASSKEY_NAME_MAX,
+      autocomplete: 'off',
+      spellcheck: false,
+      ariaLabel: 'Passkey name',
+    })
+    const problem = stack([])
+    const done = () => {
+      again()
+      appRoot.querySelector('.rename-tile')?.focus()
+    }
+    const save = () => {
+      const error = setPasskeyName(passkey.publicKey, input.value)
+      if (!error) return done()
+      problem.replaceChildren(errorBox(error, null, 'info'))
+      input.focus()
+    }
+    // Esc here cancels the edit; the screen's own Esc skips input fields.
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') save()
+      if (event.key === 'Escape') done()
+    })
+
+    head.replaceWith(
+      stack(
+        [
+          el('div', { className: 'name-edit' }, [input, inlineAction('Save', null, save), inlineAction('Cancel', null, done)]),
+          problem,
+          note('Enter saves, Esc cancels.'),
+        ],
+        { tight: true }
+      )
+    )
+    rename.hidden = true
+    input.focus()
+    input.select()
+  }
+
+  screen({
+    body: [
+      head,
+      section('accounts', [accounts]),
+      options([
+        next
+          ? tile({
+              icon: ICONS.alert,
+              tone: 'amber',
+              title: 'Finish moving',
+              sub: 'Some accounts are still on this passkey',
+              aside: icon(ICONS.chevron, 14),
+              onclick: () => finishMoveScreen(passkey, next, { back: again }),
+            })
+          : null,
+        tile({
+          icon: ICONS.words,
+          title: 'Recovery phrase',
+          sub: 'The 24 words that bring its accounts back',
+          aside: icon(ICONS.chevron, 14),
+          onclick: () => phraseScreen(passkey, { back: again, done: again, exportKeys: true }),
+        }),
+        replace,
+        rename,
+      ]),
+      forgetSlot,
+    ],
+    back: () => passkeysScreen({ focus: passkey.publicKey }),
+  })
+}
+
+// One prompt, any passkey of this origin. One with accounts joins the list.
+async function checkUnlisted(out) {
+  if (prompting) return
+  prompting = true
+  out.replaceChildren(status('Pick a passkey and confirm it'))
+  out.scrollIntoView({ block: 'nearest' })
+
+  let root = null
+  try {
+    const found = await identifyPasskey({ touched: () => out.replaceChildren(status('Looking for its accounts')) })
+    root = found.root
+    const known = loadPasskeys().find((entry) => entry.credentialId === found.credentialId)
+    const silent = found.failed.length ? ` ${found.failed.join(', ')} did not answer.` : ''
+
+    if (found.passkey) rememberOwnerKeys(rememberPasskey(found.passkey), root)
+
+    prompting = false
+    if (known) return passkeysScreen({ notice: `That one is already here: ${passkeyLabel(known)}.` })
+    if (found.passkey) return passkeysScreen({ notice: `Added: ${namesOf(found.accounts)}.${silent}` })
+    out.replaceChildren(
+      note(
+        found.accounts.length
+          ? `No account has this passkey itself. Its 24 words are the owner of ${namesOf(found.accounts)}.${silent}`
+          : `This passkey holds no accounts.${silent}`
+      )
+    )
+    out.scrollIntoView({ block: 'nearest' })
+  } catch (error) {
+    out.replaceChildren(failure(error))
+  } finally {
+    prompting = false
+    forgetRoot(root)
+  }
+}
+
+/**
+ * A passkey's accounts: the chain's answer, with the cached ones of a network that did not
+ * answer kept — a silent network must not read as accounts gone.
+ *
+ * @returns {Promise<{ entries: object[], silent: string[] }>} `silent` — networks that did not answer
+ */
+async function accountsOf(passkey) {
+  const cached = fromCache([passkey])
+  const failed = new Set()
+  try {
+    const found = await findAccounts([passkey], failed)
+    return { entries: [...found, ...cached.filter((entry) => failed.has(entry.chain.chainId))], silent: [...failed].map(chainName) }
+  } catch {
+    return { entries: cached, silent: Object.values(CHAINS).map((network) => network.name) }
+  }
+}
+
 // Accounts a passkey signs for, cache first, then the chain: how a person tells keys apart.
 function accountsLine(passkey) {
   const cached = fromCache([passkey])
-  const line = el('span', { textContent: namesOf(cached) || 'Looking for accounts…' })
-  const failed = new Set()
+  const line = el('span', {}, [cached.length ? namesOf(cached) : skeleton(140, 10)])
 
-  findAccounts([passkey], failed)
-    .then((found) => {
-      const entries = [...found, ...cached.filter((entry) => failed.has(entry.chain.chainId))]
-      line.textContent = namesOf(entries) || (failed.size ? 'Some networks did not answer' : 'No accounts')
-    })
-    .catch(() => {
-      if (!cached.length) line.textContent = 'The network did not answer'
-    })
+  accountsOf(passkey).then(({ entries, silent }) => {
+    const names = namesOf(entries) || (silent.length ? '' : 'No accounts')
+    line.textContent = [names, silent.length ? `${silent.join(', ')} did not answer` : ''].filter(Boolean).join(' · ')
+  })
 
   return line
 }

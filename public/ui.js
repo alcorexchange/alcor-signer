@@ -65,6 +65,7 @@ export const ICONS = {
   eye: ['M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],
   info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 11v5', 'M12 8h.01'],
   words: ['M5 4h14v16H5z', 'M8 8h8', 'M8 12h8', 'M8 16h5'],
+  pencil: ['M21.17 6.81a2.82 2.82 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z', 'm15 5 4 4'],
 }
 
 const logomark = () => el('img', { className: 'brand-mark', src: './signer-mark.svg', alt: '' })
@@ -136,7 +137,7 @@ export function tile({ icon: paths, tone = '', title, sub, aside, onclick, class
   const children = [
     paths ? el('div', { className: `tile-icon ${tone}`.trim() }, [icon(paths, 16)]) : null,
     body,
-    aside ? el('div', { className: 'tile-aside' }, [aside]) : null,
+    aside ? el('div', { className: 'tile-aside' }, Array.isArray(aside) ? aside : [aside]) : null,
   ]
 
   return onclick

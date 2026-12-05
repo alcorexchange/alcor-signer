@@ -322,9 +322,12 @@ button.back:hover:not(:disabled) { background: var(--card-bg-hover); color: var(
 .tile-icon.red { color: var(--error); }
 
 .tile-body { flex: 1; min-width: 0; }
-.tile-title { font-size: 13px; font-weight: 500; letter-spacing: -0.01em; }
+.tile-title { font-size: 13px; font-weight: 500; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .tile-sub { margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--text-muted); overflow-wrap: anywhere; }
 .tile-aside { flex: none; display: flex; align-items: center; gap: 8px; color: var(--text-muted); }
+/* A sub with a second, quieter line: a passkey's accounts, then its name in the system's prompt. */
+.tile-lines { display: flex; flex-direction: column; gap: 2px; }
+.tile-note { font-size: 11px; color: var(--text-muted); }
 
 button.tile {
   border: none;
@@ -917,6 +920,9 @@ button.secret-copy.done { color: var(--primary); border-color: var(--primary-lin
 .field-input:hover { border-color: var(--border-strong); }
 .field-input:focus { border-color: var(--text-muted); }
 .field-input::placeholder { color: var(--text-faint); }
+/* A passkey's name, edited in place of the title: text, not a key, so no mono. */
+.name-edit { display: flex; align-items: center; gap: 8px; }
+.field-input.name-input { flex: 1; min-width: 0; padding: 8px 12px; font-family: inherit; font-size: 16px; font-weight: 500; line-height: 1.4; }
 
 /* ── consequences ───────────────────────────────────────── */
 
