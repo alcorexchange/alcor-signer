@@ -236,6 +236,12 @@ async function attempt(job) {
 // `rejected` tells the app the user said no, as opposed to something failing: a
 // failure is shown and counted as one, a refusal is not.
 const CANCELLED = { error: 'Cancelled by the user', rejected: true }
+/** A guest's login refused because the account is in another wallet: the app shows its wallets again (`other_wallet`). */
+const OTHER_WALLET = { error: 'The account is in another wallet', rejected: true, otherWallet: true }
+
+/** The wallets an account on a network is most often kept in, as their apps name them. */
+const OTHER_WALLETS = { xpr: 'WebAuth or Anchor', wax: 'Cloud Wallet or Anchor' }
+const otherWalletsOn = (on) => OTHER_WALLETS[on.id] ?? 'Anchor'
 
 const cancelLink = (reply, text = 'Cancel', result = CANCELLED) => [
   text,
@@ -3298,6 +3304,16 @@ function loginScreen(incoming) {
   // came from would only offer the same row again. One passkey touch derives the owner.
   const createOn = (passkey) => handKeysScreen({ passkey, owner: null, from, reply: handBack, back: again })
   const signupButton = (kind) => button('Create account', wantsSignup, kind)
+  // An account in WebAuth, Anchor or Cloud Wallet, not here: back to the app's wallets, which it
+  // shows again (12-01…12-08: ~20 of ~50 who began a sign-up from this window signed in with one
+  // after). Only where the app opens accounts itself (`toSignup`): Alcor's own, which takes the answer.
+  const leaveForOtherWallet = toSignup
+    ? () => {
+        reply({ ok: false, ...OTHER_WALLET })
+        window.close()
+      }
+    : null
+  const otherWalletButton = () => (leaveForOtherWallet ? button(`Log in with ${otherWalletsOn(chain)} instead`, leaveForOtherWallet) : null)
   // A passkey already here takes one more account: no new passkey, the next owner of its words.
   const signsUp = create || toSignup
   const openOn = (passkey, back) =>
@@ -3317,7 +3333,7 @@ function loginScreen(incoming) {
   const noAccount = (passkey, owner) => {
     if (create) return handKeysScreen({ passkey, owner, from, reply, back: again })
     report('noaccount')
-    noAccountScreen(passkey, reply, again, toSignup ? () => createOn(passkey) : null)
+    noAccountScreen(passkey, reply, again, toSignup ? () => createOn(passkey) : null, leaveForOtherWallet)
   }
 
   const added = (passkey, owner) =>
@@ -3525,12 +3541,17 @@ function loginScreen(incoming) {
           out,
         ],
         actions: failed
-          ? [toSignup ? signupButton('primary') : button('Create a passkey', () => createNew(), 'primary'), button('Try again', lookup)]
+          ? [
+              toSignup ? signupButton('primary') : button('Create a passkey', () => createNew(), 'primary'),
+              otherWalletButton(),
+              button('Try again', lookup),
+            ]
           : [
               button('Log in with my passkey', () => (canAskImmediately() ? lookupHere() : lookup()), 'primary'),
               ...(toSignup ? [signupButton()] : []),
             ],
-        links: [cancel],
+        // Before any try, a quiet way out for someone who opened the wrong wallet.
+        links: [!failed && leaveForOtherWallet ? [`Log in with ${otherWalletsOn(chain)} instead`, leaveForOtherWallet] : null, cancel],
       })
 
     const noneHere = () => {
@@ -3550,6 +3571,7 @@ function loginScreen(incoming) {
         ],
         actions: [
           toSignup ? signupButton('primary') : button('Create a passkey', () => createNew(), 'primary'),
+          otherWalletButton(),
           button('Use a passkey from another device', lookup),
         ],
         links: [cancel],
@@ -3691,8 +3713,12 @@ function loginScreen(incoming) {
                 pick({ face: avatar(null), title: 'No account yet', sub: `It opens with your first deposit in ${from}`, onclick: create ? () => withBrowserKey(device) : undefined })
               ),
             ],
-            // One passkey here, none with an account, and an app that opens accounts: that is the way on.
-            toSignup && passkeys.length === 1 && !devices.length ? [button('Create account', () => createOn(passkeys[0]), 'primary')] : []
+            // One passkey here, none with an account, and an app that opens accounts: that is the way on —
+            // or, for an account kept in another wallet, back to the app's wallets.
+            [
+              toSignup && passkeys.length === 1 && !devices.length ? button('Create account', () => createOn(passkeys[0]), 'primary') : null,
+              otherWalletButton(),
+            ]
           )
           return
         }
@@ -3725,8 +3751,9 @@ const pick = ({ face, title, sub, onclick }) =>
 
 // `wantsSignup` — the app opens new accounts itself (`toSignup` in `loginScreen`): that is the
 // main way on, and importing one from another wallet the second.
-function noAccountScreen(passkey, reply, again, wantsSignup = null) {
-  const importWallet = () => importScreen(passkey, { back: () => noAccountScreen(passkey, reply, again, wantsSignup), done: again })
+function noAccountScreen(passkey, reply, again, wantsSignup = null, otherWallet = null) {
+  const importWallet = () =>
+    importScreen(passkey, { back: () => noAccountScreen(passkey, reply, again, wantsSignup, otherWallet), done: again })
   screen({
     body: [
       state({
@@ -3734,14 +3761,21 @@ function noAccountScreen(passkey, reply, again, wantsSignup = null) {
         tone: 'amber',
         title: 'No account yet',
         text: wantsSignup
-          ? 'No account uses this passkey yet. Create one — a name and a first deposit — or import one you have in Anchor or another wallet.'
+          ? otherWallet
+            ? `No account uses this passkey yet. Create one — a name and a first deposit. Already have a ${chain.name} account in another wallet? Log in with it.`
+            : 'No account uses this passkey yet. Create one — a name and a first deposit — or import one you have in Anchor or another wallet.'
           : `No ${chain.name} account uses this passkey yet. Have one in Anchor or another wallet? Import it with its private key.`,
       }),
       // The key matters to an import (which account it goes on); to someone creating one, it is noise.
       ...(wantsSignup ? [] : [card([field('passkey', mono(passkey.publicKey))])]),
     ],
+    // A new account first; an account in another wallet, second; carrying one over with its key, last.
     actions: wantsSignup
-      ? [button('Create account', wantsSignup, 'primary'), button('Import a wallet', importWallet)]
+      ? [
+          button('Create account', wantsSignup, 'primary'),
+          otherWallet ? button(`Log in with ${otherWalletsOn(chain)} instead`, otherWallet) : null,
+          button('Import a wallet', importWallet),
+        ]
       : [button('Import a wallet', importWallet, 'primary')],
     links: [
       [
