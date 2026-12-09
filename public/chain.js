@@ -207,6 +207,8 @@ export const ENVIRONMENTS = {
       'https://nftbattleminers.com',
       'https://game.nftbattleminers.com',
       'https://design.nftbattleminers.com',
+      // SeedGrow (WAX)
+      'https://seedgrow.bookmart.co.id',
     ],
   },
   dev: {
