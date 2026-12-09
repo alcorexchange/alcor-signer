@@ -7,8 +7,10 @@ import { PARTNER_PROTOCOL, partnerRefusal } from '../../public/protocol.js'
 
 const version = PARTNER_PROTOCOL
 
-test('partner: only sign-in, signatures and proofs, in the protocol it names', () => {
+test('partner: only sign-in, keys for an account it opens, signatures and proofs, in the protocol it names', () => {
   assert.equal(partnerRefusal({ version, kind: 'login', chain: 'wax' }), null)
+  assert.equal(partnerRefusal({ version, kind: 'login', chain: 'wax', create: true }), null)
+  assert.match(partnerRefusal({ kind: 'login', create: true }), /version/)
   assert.equal(partnerRefusal({ version, kind: 'sign', chain: 'wax', actions: [] }), null)
   assert.equal(partnerRefusal({ version, kind: 'prove', chain: 'wax' }), null)
   assert.match(partnerRefusal({ kind: 'prove' }), /version/)
@@ -20,7 +22,6 @@ test('partner: only sign-in, signatures and proofs, in the protocol it names', (
   for (const kind of ['finish', 'backup', 'enroll', 'create', 'settings', 'import', 'auto', undefined]) {
     assert.match(partnerRefusal({ version, kind }), /only sign in/, String(kind))
   }
-  assert.match(partnerRefusal({ version, kind: 'login', create: true }), /only sign in/)
 })
 
 test('partner: never allowed to frame the Signer', () => {

@@ -57,8 +57,9 @@ import { SIGNER_ORIGINS, WalletPluginAlcorSigner } from '@alcorexchange/wallet-p
 new WalletPluginAlcorSigner({ signerOrigin: SIGNER_ORIGINS.development })
 ```
 
-**4. Get an account into the local Signer.** A partner site cannot create accounts.
-Open `https://sign.localhost:8443` directly, press "Create a passkey", then
+**4. Get an account into the local Signer.** Either open one from your site
+(`createAccountKeys` in the plugin, then the account factory: see the plugin's README),
+or open `https://sign.localhost:8443` directly, press "Create a passkey", then
 "Import wallet" and bring an account you already have ("Link from your wallet" or
 "Import with a private key").
 
@@ -67,9 +68,10 @@ Open `https://sign.localhost:8443` directly, press "Create a passkey", then
 > original key on it. A passkey made on `sign.localhost` works only there, not on
 > `sign.alcor.exchange`, and is gone with your local setup.
 
-**What a partner site can do:** `login` (sign in to an existing account), `sign` and
-`prove` (Sign-In with Antelope). It gets the Signer window only: no Auto sign, no
-embedded frame, no sign-up, backup or settings. Screens show "not an Alcor site".
+**What a partner site can do:** `login` (sign in to an existing account), `login` with
+`create: true` (the public keys of a new account, which the site opens itself), `sign`
+and `prove` (Sign-In with Antelope). It gets the Signer window only: no Auto sign, no
+embedded frame, no backup or settings. Screens show "not an Alcor site".
 The Signer does not pay CPU or NET for partners. The plugin sends its protocol
 version, and the window refuses another one with a screen that says to update the
 plugin. More in the plugin's README.
@@ -342,10 +344,14 @@ origins, no wildcards. A partner gets less than Alcor:
 
 - **Window only.** It is not in `frame-ancestors` (`headers.mjs` takes `apps`), and
   `serveEmbedded` listens only to `apps`: so no Auto sign and no reading of the mode.
-- **Only `login` (without `create`), `sign` and `prove`**: `partnerRefusal` in
-  `protocol.js`. Sign-up, backup, linking, import, settings are Alcor's flows. `prove`
-  is safe for a partner: its origin is part of the signed text, so the signature is
-  no good for Alcor.
+- **Only `login` (with or without `create`), `sign` and `prove`**: `partnerRefusal` in
+  `protocol.js`. Backup, finish, linking, settings are Alcor's flows. `login` +
+  `create` hands out public keys only (the passkey for active, the next free owner of
+  its words), signs nothing, and the partner opens the account itself, through the
+  factory or otherwise. A new key made there shows its 24 words at once: a partner
+  cannot ask for `backup` later. `signup: true` (the sign-up inside a Log in window)
+  stays Alcor's. `prove` is safe for a partner: its origin is part of the signed text,
+  so the signature is no good for Alcor.
 - **Protocol version.** The plugin lives on npm apart from the Signer's deploys and
   sends `version`; another one is a refusal with a clear screen. Change the partner
   protocol, raise `PARTNER_PROTOCOL` and the plugin's `PROTOCOL_VERSION` together.
@@ -480,7 +486,7 @@ public data: recovering a key from a signature, parsing. `PrivateKey.signDigest(
 | from the app, `kind: 'login'` + `create: true`, no keys on the device | `loginScreen` | "Create jordan.al" — the name the app sends in `account`, shown only if it is an Antelope name; "Create your passkey" when it comes from a Log in window (`handOff`, set by the window itself: the name is asked after); else "Create your account" (tagline "No email. No KYC. No password.": the account opens later, and no network is named): the main button "Create a passkey", the link "I already have a passkey". The button's label follows the state (`onState`): after a failure "Try again"; key made, confirmation cancelled: "Confirm the passkey", and instead of "I already have a passkey" at the bottom, "Make a new passkey instead"; the device's passkey gave no PRF, or the device cannot hold one (`NotSupportedError`): calm text without red, the main button "Make it on my phone" (`cross-platform`, hint `hybrid`: the QR code at once), the link "Keep the key in this browser" (the key with 24 words; a newcomer is led to the phone first, the words being the one way back for a browser key). The browser remembers it (localStorage `alcor-vault-no-prf`, a flag with no data) and starts the next sign-up the same way; a key confirmed with PRF clears the flag. The person already chose "create" in the app, and the window does not send them looking for a key that does not exist: the system's "no keys" or a QR in answer to "Sign up" read as broken. A search that returned nothing (or was cancelled: WebAuthn does not tell them apart) leaves the same screen with a short line. Any passkey failure during creation adds "Continue without a passkey" under the error |
 | sign-up without a passkey | `deviceKeyFlow` → `wordsScreen` | After a passkey failure the row "Continue without a passkey" leads straight to the words: the row itself already said what it is, the rest are facts under the words. The screen with three tiles (`deviceKeyScreen`) appears only in a browser without WebAuthn, where the person has seen nothing yet. The key and the master key (`makeDeviceKey`) are made in memory, the words from the master key are shown with "Back to passkey" and Cancel; the "I saved" tick sits in the bottom panel next to Continue, not below the fold. Only after it the key is kept (`keepDeviceKey`) and the app gets `ok: true, publicKey` (`PUB_R1_`), `credentialId: null`, `owner` (K1 from the words, index 0), `key: 'device'`, `wordsSaved: true`. Closed the window on the words: nothing is left. A second sign-up on the same network hands out the same key |
 | from the app, `kind: 'login'` + `create: true`, the browser already has a key (any network) with no account on this one | `loginScreen` | "Create your account — This browser already has your key" and one button, "Continue with this browser key": the browser key is the same, this network's owner comes from its master key, no new words. The same screen after "Continue without a passkey" if a key is already here |
-| from the app, `kind: 'login'` + `create: true`, a new key | `createKeyFlow({ words: false })` | one passkey touch or two, as in key creation; no words and no keys screen: straight `ok: true, account: null`, `publicKey`, `credentialId`, `owner` (K1 from the root, index 0), `level: null`. The words come later, `kind: 'backup'` |
+| from the app, `kind: 'login'` + `create: true`, a new key | `createKeyFlow({ words: false })` | one passkey touch or two, as in key creation; no words and no keys screen: straight `ok: true, account: null`, `publicKey`, `credentialId`, `owner` (K1 from the root, index 0), `level: null`. The words come later, `kind: 'backup'`. For a partner, which cannot ask for `backup`, the words come first (`words: true`), then the same answer |
 | from the app, `kind: 'login'` + `create: true`, a key with no account | `findKeyFlow({ ownerOn })` → `handKeysScreen` | signs nothing; owner is derived from the root of the same touch that found the key (node did not answer: one touch later, on the button); the button hands out `ok: true, account: null`, `publicKey` (`PUB_WA_` → active) and `owner` (K1 from the root, the first free index → owner). The app opens the account; the Signer finds it by the key next time |
 | from the app, `kind: 'create'` (`publicKey` is a hint) | `createScreen` | one more account under the passkey: the person is already signed in to the app and pays the factory from the current account. Signs nothing; on a passkey touch it derives owner at the first free index (`nextFreeIndex`), so the same 24 words bring back every account of the key. The hint picks the default passkey only if it is on the device; another one through "Use a different key". No keys on the device: find a passkey or create a new one (index 0, no words). Hands out `ok: true, account: null`, `publicKey`, `credentialId`, `owner`, `level: null` |
 | from the app, `kind: 'finish'` (`account`, `publicKey`, `owner`) | `finishScreen` | the first sign-in to an account opened with one owner key (every deposit address to WAX and XPR opens this way): the factory's digits-only memo (`contracts/account_factory`) puts one K1 into both owner and active. Nodes must agree that owner holds this key; the Signer derives it from the passkey's root (`ownerKeyOf`, no network) and signs `updateauth` active with it: + passkey, − owner key. Passkey already on active: no signature. The screen: "<name> is ready", the signing mode switch (Fast by default, as on a signing screen; none for a partner or a browser key) and "Log in": one click and **one touch for everything** — the touch brings the 24 words and the fast key's secret (`assertWithPrf`, two salts), so the same `updateauth` puts the passkey and, with Fast or Auto, the fast key on active, and the words follow on the next screen ("Save your recovery phrase", "Later" to skip). The answer is the sign-in's (`account`, `level` as chosen) plus `wordsSaved: true` when ticked — the app then asks no `backup`. The `onlyOurs` check before signing: active the owner key alone, or as a finish leaves it — the passkey alone or with this browser's fast key (`finishedActive`), so a window closed before replying is answered without a touch. Keys under Technical details |

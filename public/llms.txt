@@ -50,7 +50,8 @@ All four share one passkey and one recovery phrase. EVM networks are planned thr
 
 A dApp gets the Alcor Signer window and nothing more:
 
-- Sign in to an existing account, sign transactions, and ask for a proof of the account. A dApp can't ask the window to create a wallet or open account settings.
+- Sign in to an existing account, get the public keys for a new account, sign transactions, and ask for a proof of the account. A dApp can't open account settings or change keys.
+- **The Signer signs; the dApp opens accounts.** For a new user the dApp calls `createAccountKeys` (plugin 0.3.0): the window makes a passkey (or uses one already there), shows its 24 words and returns only public keys, `owner` (`PUB_K1_`, from the words) and `active` (the passkey, `PUB_WA_`). The dApp opens the account with them when it chooses, through Alcor's account factory (one transfer: on WAX at least 2 WAX to `al` with the memo `<nick>.al:<owner>:<active>`), paid by the dApp or by the person, then signs in with `sessionKit.login()`. Guide: [New accounts](https://docs.alcor.exchange/alcor-signer/new-accounts).
 - Every transaction opens the window and takes a click. No Auto sign, and the dApp can't read or change the signing mode. If the user has turned on Fast, it signs with the button, without Face ID.
 - The sign-in and signing screens say the site is not an Alcor site.
 - No embedding: a dApp can't put Alcor Signer in an iframe.
@@ -103,5 +104,5 @@ Verify on the server that relies on it: rebuild the text from `fields`, check th
 - [WharfKit plugin on npm](https://www.npmjs.com/package/@alcorexchange/wallet-plugin-alcor-signer)
 - [Plugin source](https://github.com/alcorexchange/wallet-plugin-alcor-signer)
 - [Developer guide](https://docs.alcor.exchange/alcor-signer): integration, proofs, errors, for people and agents
-- [Examples](https://github.com/alcorexchange/alcor-examples): proof verification on a backend and in a contract
+- [Examples](https://github.com/alcorexchange/alcor-examples): opening an account for a user (`18-open-account.ts`), proof verification on a backend and in a contract
 - [Alcor in Telegram](https://t.me/alcorexchange): getting a site listed, questions

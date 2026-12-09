@@ -3199,7 +3199,7 @@ async function deviceKeyFlow({ out, reply, report, cancel, back = null }) {
 
 // A browser with no WebAuthn lands here first, having seen nothing else: one screen on
 // what a key in the browser is, then the words.
-function deviceKeyScreen({ reply, report, cancel }) {
+function deviceKeyScreen({ reply, report, cancel, seen = null }) {
   const out = stack([])
   report('device')
 
@@ -3211,6 +3211,7 @@ function deviceKeyScreen({ reply, report, cancel }) {
         tagline: 'This browser cannot make passkeys',
         text: 'Your account opens with a key kept right here, and 24 words to bring it back.',
       }),
+      seen,
       options([
         // True as written: the key is non-extractable, never sent anywhere, and bound to this origin.
         tile({ icon: ICONS.shield, tone: 'mint', title: 'Only you hold it', sub: 'Kept in this browser on this device. Alcor never sees it, and no website can read it' }),
@@ -3265,12 +3266,15 @@ function loginScreen(incoming) {
   const passkeys = loadPasskeys()
   const from = appName(request.appOrigin)
   const partner = isPartner(request.appOrigin)
-  const seen = partnerNote(request.appOrigin, 'It will see the account name and public key, nothing else.')
+  // The app opts in to open the account itself; without it "no account" stays a failure.
+  const create = request.create === true
+  const seen = partnerNote(
+    request.appOrigin,
+    create ? 'It will see the new account’s public keys, or the account you pick — nothing else.' : 'It will see the account name and public key, nothing else.'
+  )
   const out = stack([])
   const cancel = cancelLink(reply)
   const again = () => loginScreen(incoming)
-  // The app opts in to open the account itself; without it "no account" stays a failure.
-  const create = request.create === true
   const report = windowProgress(incoming.progress)
   // The name the person picked in the app, for the sign-up's title only: nothing is made or
   // signed for it here. An Antelope name or nothing — the app may be compromised.
@@ -3302,7 +3306,7 @@ function loginScreen(incoming) {
   const wantsSignup = () => loginScreen({ ...incoming, request: { ...request, create: true }, reply: handBack, handOff: true })
   // A passkey already here with no account: its keys for a new one, at once — the list it
   // came from would only offer the same row again. One passkey touch derives the owner.
-  const createOn = (passkey) => handKeysScreen({ passkey, owner: null, from, reply: handBack, back: again })
+  const createOn = (passkey) => handKeysScreen({ passkey, owner: null, from, seen, reply: handBack, back: again })
   const signupButton = (kind) => button('Create account', wantsSignup, kind)
   // An account in WebAuth, Anchor or Cloud Wallet, not here: back to the app's wallets, which it
   // shows again (12-01…12-08: ~20 of ~50 who began a sign-up from this window signed in with one
@@ -3331,7 +3335,7 @@ function loginScreen(incoming) {
     })
 
   const noAccount = (passkey, owner) => {
-    if (create) return handKeysScreen({ passkey, owner, from, reply, back: again })
+    if (create) return handKeysScreen({ passkey, owner, from, seen, reply, back: again })
     report('noaccount')
     noAccountScreen(passkey, reply, again, toSignup ? () => createOn(passkey) : null, leaveForOtherWallet)
   }
@@ -3361,9 +3365,10 @@ function loginScreen(incoming) {
       forgetRoot(root)
     }
   }
+  // A partner cannot ask for the words later (`backup` is Alcor's): a new key shows them now.
   const createNew = (options = {}) =>
     create
-      ? createKeyFlow(out, newKeys(reply), { words: false, report, ...options })
+      ? createKeyFlow(out, newKeys(reply), { words: partner, report, ...options })
       : toSignup
         ? createKeyFlow(out, newKeys(handBack), { words: false, report, ...options })
         : createKeyFlow(
@@ -3386,7 +3391,7 @@ function loginScreen(incoming) {
   const keysHere = loadDeviceKeys()
 
   if (create && !passkeys.length && !keysHere.length && !canMakePasskeys()) {
-    deviceKeyScreen({ reply, report, cancel })
+    deviceKeyScreen({ reply, report, cancel, seen })
     return
   }
 
@@ -3452,7 +3457,7 @@ function loginScreen(incoming) {
       const icon = noPrf ? ICONS.lock : noSupport ? ICONS.phone : ICONS.key
       const text = noPrf ? TEXT.noprf : noSupport ? TEXT.nosupport : TEXT.passkey
       screen({
-        body: [state({ icon, title: newTitle, tagline: NEW_TAGLINE, text }), out],
+        body: [state({ icon, title: newTitle, tagline: NEW_TAGLINE, text }), seen, out],
         actions: [go],
         links: [{ pending: links.makeNew, noprf: links.browser, nosupport: links.browser }[next] ?? links.find, cancel],
       })
@@ -3476,7 +3481,7 @@ function loginScreen(incoming) {
       tagline: 'This browser already has your key',
       text: 'It was made here earlier, with its 24 words. The same words cover this account — nothing new to write down.',
     })
-    screen({ body: [intro, status('Checking the key')], links: [cancel] })
+    screen({ body: [intro, seen, status('Checking the key')], links: [cancel] })
     // A node that did not answer: this network's keys count as taken, never as free.
     const used = deviceKeys.length
       ? await deviceAccountsOn(chain).then(
@@ -3488,7 +3493,7 @@ function loginScreen(incoming) {
     if (!free) return back ? deviceKeyFlow({ out, reply, report, cancel, back }) : listAccounts()
 
     screen({
-      body: [intro, out],
+      body: [intro, seen, out],
       actions: [button('Continue with this browser key', () => withBrowserKey(free), 'primary')],
       links: [...(back ? [['Back to passkey', back]] : []), cancel],
     })
@@ -3803,9 +3808,9 @@ async function nextOwnerOf(passkey, on) {
   }
 }
 
-function handKeysScreen({ passkey, owner, from, reply, back }) {
+function handKeysScreen({ passkey, owner, from, seen = null, reply, back }) {
   const out = stack([])
-  const redraw = () => handKeysScreen({ passkey, owner, from, reply, back })
+  const redraw = () => handKeysScreen({ passkey, owner, from, seen, reply, back })
 
   // Normally `findKeyFlow` brings the owner from its own touch; this runs only when a node
   // did not answer then. A passkey from before may own accounts through its root: the next free slot.
@@ -3837,6 +3842,7 @@ function handKeysScreen({ passkey, owner, from, reply, back }) {
         title: 'No account yet',
         text: `${from} opens your ${chain.name} account with these keys. Nothing is signed here.`,
       }),
+      seen,
       card([
         field('active', mono(passkey.publicKey)),
         field('owner', owner ? mono(owner) : 'From your 24 words — one more passkey confirmation'),
