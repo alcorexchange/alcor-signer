@@ -95,7 +95,22 @@ test('site auto: only names that can be contracts, not system ones, not the acco
   for (const name of ['eosio', 'eosio.token', 'eosio.msig']) {
     assert.match(autoContractsRefusal([name], 'player.al'), /system contract/, name)
   }
-  assert.match(autoContractsRefusal(['player.al'], 'player.al'), /your own account/)
+  for (const name of ['atomicassets', 'atomicmarket', 'simpleassets', 'swap.alcor', 'book.alcor', 'alcordexmain', 'alcor', 'liquid.alcor']) {
+    assert.match(autoContractsRefusal([name], 'player.al'), /many people/, name)
+  }
+  assert.equal(autoContractsRefusal(['alcorgame', 'game.contract'], 'player.al'), null)
+  assert.match(
+    siteAutoRefusal({
+      grant: { chainId: 'c', account: 'player.al', permission: 'active', contracts: ['atomicassets'], since: 0, until: null },
+      now: 1,
+      signers: [{ actor: 'player.al', permission: 'active' }],
+      actions: [{ account: 'atomicassets', name: 'acceptoffer' }],
+      warnings: [],
+      risks: [],
+    }),
+    /not a contract Auto sign covers/,
+    'a grant stored before the rule still does not sign'
+  )
 })
 
 const WAX = '1064487b3cd1a897ce03ae5b6a865651747e2e152090f99c1d19d44e01aea5a4'

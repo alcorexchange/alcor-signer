@@ -2,7 +2,7 @@
 // person gave each: public data only (origins, account and contract names, dates), never
 // a key. The key Auto sign signs with is the account's fast sign key (session.js).
 
-import { ANTELOPE_NAME } from './chain.js'
+import { ANTELOPE_NAME, CHAINS } from './chain.js'
 
 const KEY = 'alcor.sites'
 
@@ -19,6 +19,23 @@ export const AUTO_CONTRACTS_MAX = 10
 
 // System contracts move resources, votes and permissions: never a site's to sign without a window.
 export const isSystemContract = (name) => name === 'eosio' || name.startsWith('eosio.')
+
+// Contracts that hold many people's assets, where actions other than `transfer` move them
+// (an NFT offer accepted, a sale bought with a deposit): no site owns them, so no site's
+// Auto sign covers them. Alcor's own sign only from Alcor.
+const SHARED_CONTRACTS = new Set([
+  'atomicassets',
+  'atomicmarket',
+  'atomicpacksx',
+  'atomicdropsx',
+  'atomictoolsx',
+  'simpleassets',
+  'alcor',
+  ...Object.values(CHAINS).flatMap((chain) => Object.values(chain.alcor)),
+])
+export const isSharedContract = (name) => SHARED_CONTRACTS.has(name) || name.endsWith('.alcor')
+
+const neverAuto = (name) => isSystemContract(name) || isSharedContract(name)
 
 /** @typedef {{ chainId: string, account: string, permission: string }} Scope */
 /** @typedef {Scope & { contracts: string[], until: number | null, since: number }} Grant */
@@ -111,6 +128,7 @@ export function autoContractsRefusal(contracts, account) {
   for (const name of contracts) {
     if (typeof name !== 'string' || !ANTELOPE_NAME.test(name)) return 'The site named a contract that cannot exist.'
     if (isSystemContract(name)) return `${name} is a system contract: it always asks.`
+    if (isSharedContract(name)) return `${name} holds the assets of many people, not only this site's: it always asks.`
     if (name === account) return 'The site named your own account as its contract.'
   }
   return null
@@ -133,7 +151,7 @@ export function siteAutoRefusal({ grant, now, signers, actions, warnings, risks 
   if (!actions.length) return 'Nothing to sign'
   for (const action of actions) {
     const contract = String(action.account)
-    if (!grant.contracts.includes(contract) || isSystemContract(contract)) return `${contract} is not a contract Auto sign covers`
+    if (!grant.contracts.includes(contract) || neverAuto(contract)) return `${contract} is not a contract Auto sign covers`
     if (String(action.name) === 'transfer') return 'Transfers always ask'
   }
   if (warnings.length) return warnings[0].text

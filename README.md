@@ -334,7 +334,8 @@ There is no list: any https origin gets the window (`isOtherSite` in `chain.js`)
   confirmation. `prove` is safe for a site: its origin is part of the signed text, so the
   signature is no good for Alcor.
 - **Auto sign is the person's grant to the site** (`auto`, `siteAutoScreen`): the contracts
-  the site names (at most 10, no `eosio*`, not the account itself), for 1 day, 7 days or
+  the site names (at most 10, no `eosio*`, none that holds many people's assets — NFT standards and
+  markets, Alcor's own, `isSharedContract` — not the account itself), for 1 day, 7 days or
   until turned off. It signs with the account's fast sign key, which the passkey adds first
   where there is none. The window still opens for each transaction and signs at once only
   what `siteAutoRefusal` lets through, from the built transaction: one signer, the granted
