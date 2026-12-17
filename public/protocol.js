@@ -44,7 +44,7 @@ export function siteOriginFrom(hash) {
 
 // An unknown host (preview, mirror) talks to no one: nor to Alcor, nor to other sites.
 export const SITE_ORIGIN = ENV && typeof location !== 'undefined' ? siteOriginFrom(location.hash) : null
-const WINDOW_ORIGINS = [...new Set([...ALLOWED_APP_ORIGINS, ...(SITE_ORIGIN ? [SITE_ORIGIN] : [])])]
+export const WINDOW_ORIGINS = [...new Set([...ALLOWED_APP_ORIGINS, ...(SITE_ORIGIN ? [SITE_ORIGIN] : [])])]
 
 /**
  * @returns {Promise<{request: object, reply: (result: object) => void, progress: (step: object) => void}> | null}

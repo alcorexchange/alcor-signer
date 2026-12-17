@@ -63,7 +63,7 @@ import { ALLOWED_APP_ORIGINS, ANTELOPE_NAME, APP_URL, alcorSignupUrl, CHAINS, DE
 import { explain } from './errors.js'
 import { formatBalance } from './format.js'
 import { accountId, cachedAccounts, cachedValue, rememberAccounts, rememberValue } from './cache.js'
-import { SITE_ORIGIN, awaitRequest, isEmbedded, serveEmbedded, siteRefusal } from './protocol.js'
+import { SITE_ORIGIN, WINDOW_ORIGINS, awaitRequest, isEmbedded, serveEmbedded, siteRefusal } from './protocol.js'
 import {
   findPasskey,
   forgetMove,
@@ -5322,7 +5322,7 @@ function timeoutScreen() {
           ? 'The site opened this window but sent nothing. Go back to it and try again.'
           : 'The app opened this window but sent nothing. Go back to the app and try again. On another site, its Alcor Signer plugin may be out of date: the site needs to update it.',
       }),
-      section('accepted from', [card([...ALLOWED_APP_ORIGINS, ...(SITE_ORIGIN ? [SITE_ORIGIN] : [])].map(line))]),
+      section('accepted from', [card(WINDOW_ORIGINS.map(line))]),
       ENV === 'dev'
         ? note(
             'localhost, [::1] and 127.0.0.1 are three different origins, even when they are one dev server. ' +
