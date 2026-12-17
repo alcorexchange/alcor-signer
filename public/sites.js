@@ -36,6 +36,8 @@ function read() {
   }
 }
 
+// Throws where storage is closed (some in-app browsers): a grant or its removal that did not
+// stick must say so. Only the "seen" mark is allowed to fail quietly (`markSeen`).
 const write = (all) => localStorage.setItem(KEY, JSON.stringify(all))
 
 function change(origin, edit) {
@@ -48,7 +50,13 @@ function change(origin, edit) {
 
 export const siteSeen = (origin) => Object.hasOwn(read(), origin)
 
-export const markSeen = (origin) => change(origin, () => {})
+export function markSeen(origin) {
+  try {
+    change(origin, () => {})
+  } catch {
+    // Storage closed: the next time reads as a first time again, nothing more.
+  }
+}
 
 export function forgetSite(origin) {
   const all = read()

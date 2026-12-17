@@ -526,6 +526,8 @@ async function findKeyFlow(out, then, { onFail = (error) => out.replaceChildren(
     prompting = false
     then(rememberPasskey(found.passkey), owner)
   } catch (error) {
+    // Free before `onFail`: it may start the next prompt (a new passkey after an empty lookup).
+    prompting = false
     report('find', error)
     onFail(error)
   } finally {
@@ -1690,6 +1692,7 @@ function siteScreen(origin) {
   const site = listSites().find((entry) => entry.origin === origin)
   if (!site) return sitesScreen()
   const host = appName(origin)
+  const out = stack([])
   screen({
     body: [
       pageTitle(host, `Connected since ${dayOf(site.seen)}`),
@@ -1700,19 +1703,28 @@ function siteScreen(origin) {
             field('until', grant.until === null ? 'you turn it off' : momentOf(grant.until)),
           ]),
           inlineAction('Turn off Auto sign', ICONS.ban, () => {
-            revokeAuto(origin, grant)
-            siteScreen(origin)
+            try {
+              revokeAuto(origin, grant)
+              siteScreen(origin)
+            } catch (error) {
+              out.replaceChildren(failure(error))
+            }
           }),
         ])
       ),
       site.auto.length ? null : note(`${host} has no Auto sign: each of its requests opens this window.`),
+      out,
     ],
     links: [
       [
         'Forget this site',
         () => {
-          forgetSite(origin)
-          sitesScreen(`Forgot ${host}. Its next request is a first time again.`)
+          try {
+            forgetSite(origin)
+            sitesScreen(`Forgot ${host}. Its next request is a first time again.`)
+          } catch (error) {
+            out.replaceChildren(failure(error))
+          }
         },
         'danger',
       ],
@@ -5365,9 +5377,9 @@ if (isEmbedded()) {
       if (answered) return
       answered = true
       leaveRequest = null
+      send(result)
       // A site is connected once something went through with it: the next time is not a first.
       if (result.ok && isOtherSite(origin)) markSeen(origin)
-      send(result)
     }
     leaveRequest = () => incoming.reply({ ok: false, ...CANCELLED })
   }
