@@ -4,7 +4,7 @@
 // `family` is how signing works. Within `antelope` one passkey serves every network:
 // the rpId is checked against the origin, not the chain.
 
-/** @typedef {{ id: string, family: string, name: string, chainId: string, rpcs: string[], explorer: string, logo: string, permission: string, systemToken: { symbol: string, contract: string }, alcor: { swap: string, spot?: string, liquid?: string, book?: string }, bridge?: { contract?: string, lightClients?: Record<string, string>, gateways?: Record<string, string>, vault?: string, domain?: string }, slip44: number }} Chain */
+/** @typedef {{ id: string, family: string, signup?: boolean, name: string, chainId: string, rpcs: string[], explorer: string, logo: string, permission: string, systemToken: { symbol: string, contract: string }, alcor: { swap: string, spot?: string, liquid?: string, book?: string }, bridge?: { contract?: string, lightClients?: Record<string, string>, gateways?: Record<string, string>, vault?: string, domain?: string }, slip44: number }} Chain */
 
 /** @type {Record<string, Chain>} */
 export const CHAINS = {
@@ -50,6 +50,8 @@ export const CHAINS = {
         'near.g.alcor': 'NEAR',
       },
     },
+    // Alcor's app opens accounts here (account factory, perps_ui VENUE_PRODUCTS `signup`).
+    signup: true,
     // Network index in the key path from the 24 words (ADR-0010 §3). NEVER change it:
     // another index means other keys, and the words stop finding accounts.
     slip44: 977,
@@ -74,6 +76,7 @@ export const CHAINS = {
     // The bridge's vault here: a deposit to Telos is a transfer in (summary.js). `domain`
     // is this network in the bridge's memos.
     bridge: { vault: 'bridge.alcor', domain: '1181148696416462999' },
+    signup: true,
     // NEVER change it — see Telos.
     slip44: 14,
   },
@@ -170,6 +173,9 @@ export function userAuthorizations(chain, actions) {
   return [...levels.values()]
 }
 
+// An account or contract name as Antelope spells it.
+export const ANTELOPE_NAME = /^[a-z1-5.]{1,13}$/
+
 // The app keeps the old names (XPR is `proton`, Vaulta is `eos`); renaming them there
 // would touch identity and sessions app-wide.
 const ALIASES = { proton: 'xpr', eos: 'vaulta' }
@@ -192,6 +198,8 @@ export const ENVIRONMENTS = {
     host: 'sign.alcor.exchange',
     // The legacy UI lives on one subdomain per network it can sign on here;
     // `app.` is the new one.
+    // Where Alcor opens accounts (`alcorSignupUrl`).
+    signupApp: 'https://app.alcor.exchange',
     apps: [
       'https://alcor.exchange',
       'https://app.alcor.exchange',
@@ -200,21 +208,11 @@ export const ENVIRONMENTS = {
       'https://telos.alcor.exchange',
       'https://eos.alcor.exchange',
     ],
-    // Other sites, through the WharfKit plugin. Window only: never in `frame-ancestors`,
-    // so no Auto sign; they can only sign in and ask for signatures (`partnerRefusal`).
-    partners: [
-      // NFT Battle Miners (WAX)
-      'https://nftbattleminers.com',
-      'https://game.nftbattleminers.com',
-      'https://design.nftbattleminers.com',
-      // SeedGrow (WAX)
-      'https://seedgrow.bookmart.co.id',
-    ],
   },
   dev: {
     host: 'sign.localhost:8443',
+    signupApp: 'https://localhost:3000',
     apps: ['https://[::1]:3000', 'https://localhost:3000', 'https://127.0.0.1:3000'],
-    partners: ['https://localhost:4000'],
   },
 }
 
@@ -225,7 +223,20 @@ export const ENV =
     : (Object.keys(ENVIRONMENTS).find((name) => ENVIRONMENTS[name].host === location.host) ?? null)
 
 export const ALLOWED_APP_ORIGINS = ENV ? ENVIRONMENTS[ENV].apps : []
-export const PARTNER_ORIGINS = ENV ? ENVIRONMENTS[ENV].partners : []
-export const isPartner = (origin) => PARTNER_ORIGINS.includes(origin)
+// Any other https site talks to the window through the WharfKit plugin (`siteRefusal`):
+// never framed, so never the iframe and never Alcor's Auto sign.
+export const isOtherSite = (origin) => !ALLOWED_APP_ORIGINS.includes(origin)
 
-export const APP_URL = (ENV ? ENVIRONMENTS[ENV] : ENVIRONMENTS.prod).apps[0]
+// Sites the window refuses outright: phishing reported to Alcor. Exact origins.
+export const BLOCKED_SITES = []
+export const isBlockedSite = (origin) => BLOCKED_SITES.includes(origin)
+
+// Links out (the app, Alcor's sign-up) fall back to production on an unknown host.
+const LINKS = ENV ? ENVIRONMENTS[ENV] : ENVIRONMENTS.prod
+
+export const APP_URL = LINKS.apps[0]
+
+// Alcor's sign-up page for this network, or null where Alcor opens no accounts. A passkey
+// made here is picked up there: one confirmation, no new passkey.
+export const alcorSignupUrl = (chain) =>
+  chain.signup ? `${LINKS.signupApp}/v/${chain.id}/signup` : null

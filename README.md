@@ -20,14 +20,19 @@ BSD-3-Clause: production use there is fine.
 
 ## Integrating a site
 
-Your site talks to the Signer through the WharfKit plugin
-[`@alcorexchange/wallet-plugin-alcor-signer`](https://github.com/alcorexchange/wallet-plugin-alcor-signer).
-The production Signer answers only the exact origins on its list, and `localhost` is
-not on it. Develop against a local Signer:
+Any https site can use the Signer through the WharfKit plugin
+[`@alcorexchange/wallet-plugin-alcor-signer`](https://github.com/alcorexchange/wallet-plugin-alcor-signer):
+nothing to register, nobody to ask. Install the plugin, add it to Session Kit, and your
+users sign in with their passkey. The plugin's README covers sign-in, new accounts,
+Auto sign and proofs.
 
-**1. Run the Signer.** You need Node 20+ and [mkcert](https://github.com/FiloSottile/mkcert);
-there is nothing to install. HTTPS is required: passkeys and the Signer itself refuse
-anything else.
+**Develop against production.** The Signer answers any https origin, `https://localhost:<port>`
+included, so the plugin's defaults work from your dev server. A certificate for it:
+`mkcert localhost`. There is no testnet: every signature is a real transaction, so
+use a throwaway account with a small balance.
+
+**Or against a local Signer**, to work on the Signer itself. You need Node 20+ and
+[mkcert](https://github.com/FiloSottile/mkcert); there is nothing to install.
 
 ```sh
 git clone https://github.com/alcorexchange/alcor-signer && cd alcor-signer
@@ -37,49 +42,18 @@ mkcert -cert-file .certs/sign.localhost.pem -key-file .certs/sign.localhost-key.
 yarn dev        # or: node serve.mjs  →  https://sign.localhost:8443
 ```
 
-Chrome and Firefox resolve `*.localhost` by themselves, no `/etc/hosts` needed.
+Chrome and Firefox resolve `*.localhost` by themselves, no `/etc/hosts` needed. Point
+the plugin at it with `new WalletPluginAlcorSigner({ signerOrigin: SIGNER_ORIGINS.development })`.
+A passkey made on `sign.localhost` works only there, not on `sign.alcor.exchange`.
 
-**2. Serve your site on exactly `https://localhost:4000`.** That is the one partner
-origin the local Signer accepts (`ENVIRONMENTS.dev.partners` in `public/chain.js`).
-`http://`, `127.0.0.1`, `[::1]` or another port is a different origin, and the Signer
-does not answer it: the window opens, and the plugin waits until it times out. A certificate for
-your site: `mkcert localhost`. For example, with Vite:
-
-```js
-server: { port: 4000, strictPort: true, https: { cert: 'localhost.pem', key: 'localhost-key.pem' } }
-```
-
-**3. Point the plugin at the local Signer.**
-
-```ts
-import { SIGNER_ORIGINS, WalletPluginAlcorSigner } from '@alcorexchange/wallet-plugin-alcor-signer'
-
-new WalletPluginAlcorSigner({ signerOrigin: SIGNER_ORIGINS.development })
-```
-
-**4. Get an account into the local Signer.** Either open one from your site
-(`createAccountKeys` in the plugin, then the account factory: see the plugin's README),
-or open `https://sign.localhost:8443` directly, press "Create a passkey", then
-"Import wallet" and bring an account you already have ("Link from your wallet" or
-"Import with a private key").
-
-> **The local Signer works on mainnets.** There is no testnet: every signature is a
-> real transaction. Use a throwaway account with a small balance, and keep its
-> original key on it. A passkey made on `sign.localhost` works only there, not on
-> `sign.alcor.exchange`, and is gone with your local setup.
-
-**What a partner site can do:** `login` (sign in to an existing account), `login` with
-`create: true` (the public keys of a new account, which the site opens itself), `sign`
-and `prove` (Sign-In with Antelope). It gets the Signer window only: no Auto sign, no
-embedded frame, no backup or settings. Screens show "not an Alcor site".
-The Signer does not pay CPU or NET for partners. The plugin sends its protocol
-version, and the window refuses another one with a screen that says to update the
-plugin. More in the plugin's README.
-
-**Going live:** send Alcor the exact origins of your site (`https://` + host + port if
-any, no wildcards), for example in an issue here. Once they are in
-`ENVIRONMENTS.prod.partners`, the plugin works with its default options against
-`sign.alcor.exchange`.
+**What another site can do:** `login` (sign in to an existing account, or, with
+`signup: true`, get the keys of a new one), `login` with `create: true` (the public
+keys of a new account, which the site opens itself), `sign`, `prove` (Sign-In with
+Antelope) and `auto` (ask the person to turn on Auto sign for its contracts). It gets
+the Signer window only: no embedded frame, no backup or settings. The Signer does not
+pay CPU or NET for other sites. The plugin sends its protocol version and its origin
+(`#from=` in the window's address), and the window refuses another version with a
+screen that says to update the plugin.
 
 ## Working on the Signer itself
 
@@ -323,7 +297,7 @@ with no account on this network, `signup`, `create`, `confirm`, `find`, `device`
 `SecurityError`, `AbortError`, otherwise `other`); and once a key is made, `authenticator`
 — the AAGUID of the passkey manager that made it (Google Password Manager, Windows Hello,
 Samsung Pass…: a product, the same for everyone; Safari blanks it). Nothing more: no keys,
-no credentialId, no error text (`windowProgress` in `app.js`). A partner gets the same.
+no credentialId, no error text (`windowProgress` in `app.js`). Another site gets the same.
 A closed window sends no answer, so the app keeps the last step next to the reason it
 stopped (`vaultProgress` in `popup.ts`), and the funnel gets `window_step`,
 `webauthn_error` and `authenticator`. `confirm` + `NoPrfError` (the key was just made
@@ -335,33 +309,47 @@ that has something to offer (`alcor.vault.enroll.shown`). After that it stays as
 reminder in the account menu. It goes away when a key with our rpid appears on the
 permission.
 
-### Other sites (partners)
+### Other sites
 
 Other dApps connect through the WharfKit plugin: a separate repo,
 `wallet-plugin-alcor-signer`, package `@alcorexchange/wallet-plugin-alcor-signer`.
-A site gets in only by the list: `partners` in `ENVIRONMENTS` (`chain.js`), exact
-origins, no wildcards. A partner gets less than Alcor:
+There is no list: any https origin gets the window (`isOtherSite` in `chain.js`), and
+`BLOCKED_SITES` refuses a reported scam outright. Another site gets less than Alcor:
 
+- **It names itself, the browser checks it.** The plugin opens the window at
+  `#from=<its origin>` (`siteOriginFrom` in `protocol.js`: a bare https origin or
+  nothing). `vault:ready` goes to that origin with it as `targetOrigin`, so a site that
+  lies about it never hears the window; a request is taken only with that
+  `event.origin` and from `window.opener`. An unknown host (preview, mirror) answers no one.
 - **Window only.** It is not in `frame-ancestors` (`headers.mjs` takes `apps`), and
-  `serveEmbedded` listens only to `apps`: so no Auto sign and no reading of the mode.
-- **Only `login` (with or without `create`), `sign` and `prove`**: `partnerRefusal` in
-  `protocol.js`. Backup, finish, linking, settings are Alcor's flows. `login` +
-  `create` hands out public keys only (the passkey for active, the next free owner of
-  its words), signs nothing, and the partner opens the account itself, through the
-  factory or otherwise. A new key made there shows its 24 words at once: a partner
-  cannot ask for `backup` later. `signup: true` (the sign-up inside a Log in window)
-  stays Alcor's. `prove` is safe for a partner: its origin is part of the signed text,
-  so the signature is no good for Alcor.
+  `serveEmbedded` listens only to `apps`: no iframe and no reading of the mode.
+- **Only `login` (with or without `create` or `signup`), `sign`, `prove` and `auto`**:
+  `siteRefusal` in `protocol.js`. Backup, finish, linking, settings are Alcor's flows.
+  `login` + `create` hands out public keys only (the passkey for active, the next free
+  owner of its words), signs nothing, and the site opens the account itself. `signup: true`
+  (the plugin's `onNewAccount`) is the sign-up inside a Log in window, as for Alcor's app.
+  A new key made for a site shows its 24 words at once: a site cannot ask for `backup`
+  later. A site that opens no accounts gets, under a passkey with none, "Open an account on
+  Alcor" (`alcorSignupUrl`: Telos and WAX), where the same passkey makes it with one
+  confirmation. `prove` is safe for a site: its origin is part of the signed text, so the
+  signature is no good for Alcor.
+- **Auto sign is the person's grant to the site** (`auto`, `siteAutoScreen`): the contracts
+  the site names (at most 10, no `eosio*`, not the account itself), for 1 day, 7 days or
+  until turned off. It signs with the account's fast sign key, which the passkey adds first
+  where there is none. The window still opens for each transaction and signs at once only
+  what `siteAutoRefusal` lets through, from the built transaction: one signer, the granted
+  account; every action on a granted contract; no `transfer`; no ABI warning and no risk.
+  Anything else stays on screen with a note why. Grants live in `sites.js` (localStorage,
+  public data only); Connected sites on the home screen turns them off.
 - **Protocol version.** The plugin lives on npm apart from the Signer's deploys and
-  sends `version`; another one is a refusal with a clear screen. Change the partner
-  protocol, raise `PARTNER_PROTOCOL` and the plugin's `PROTOCOL_VERSION` together.
+  sends `version`; another one is a refusal with a clear screen. Change the site
+  protocol, raise `SITE_PROTOCOL` and the plugin's `PROTOCOL_VERSION` together.
 - **The signing mode does not change from its window**: there is no mode choice, Fast
-  is not offered. Fast that is on works, by the button in the window. Auto does not
-  fire in a partner's window.
-- **Sign-in and signing screens** carry the line "not an Alcor site".
-- **CPU** is paid by the partner. `cpu.alcor noop` is recognised as before: paying CPU
-  for partners could become a product, but the co-signature comes from the cpu-payer
-  service, not from the Signer.
+  is not offered. Fast that is on works, by the button in the window. Alcor's Auto does
+  not fire in another site's window: only the site's own grant does.
+- **Sign-in, signing and proof screens** name the site's host; the first time with it,
+  "First time with <host>" (`siteSeen`, marked once something went through).
+- **CPU** is paid by the site. `cpu.alcor noop` is recognised as before.
 
 Everything else is as for Alcor: `assertAllowedFromApp`, `requiresPasskey`, networks
 only from the registry, the Signer builds the transaction.
@@ -481,19 +469,22 @@ public data: recovering a key from a signature, parsing. `PrivateKey.signDigest(
 | from the app, `kind: 'login'` | `loginScreen` | account choice, then other options: creation first — where the app opens accounts itself (`signup: true` or `create: true`), "Create account" on a passkey already here (`nextOwnerOf`: one touch, the next free owner of its words, no new passkey; the sign-up answer goes back as for a new key) — the only creation row then: a second one that differs only by making one more passkey read as the same thing twice; with no passkey here, "Create account" with a new one; else "Create a new key" first, another passkey (any key of this origin, not only from another device), import; no question about other keys on the account — like any wallet, the account's keys are the person's business (decided 2026-12-04: a warning at every sign-in read as "someone controls my account" to people with their own extra passkeys; the cost — an account someone built with our passkey on active and their own owner signs in quietly, as in Anchor); hands out the public key, the chosen account and its signing mode, signs nothing |
 | from the app, `kind: 'enroll'` | `enrollScreen` | a passkey for an account of another wallet; the mode as a row (`modePicker`, Fast by default); hands out the keys, their wallet sets them |
 | from the app, `kind: 'settings'` | `settingsScreen` | the account from the app's menu: signing mode (the same `signingPanel`), recovery words, "All accounts" to home; no passkey removal here, on purpose; the mode goes to the app when the window closes |
-| from the app, `kind: 'login'`, no keys on the device | `loginScreen` | "Log in to <app>", the button "Log in with my passkey". Where the browser can look without dialogs of its own (`canAskImmediately`: `getClientCapabilities().immediateGet`, Chrome 149+), the button asks this device only (`uiMode: 'immediate'`): no passkey here — or the browser's list dismissed, or incognito, where it always says no — is a `NotAllowedError` at once, and instead of the device's "use a phone or a security key" the window says there is no Alcor Signer passkey on this device: "Create a passkey" and "Use a passkey from another device" (the ordinary prompt, with the phone by QR). A key the quick lookup found without PRF is asked once more the ordinary way before the device counts as one without PRF. Other browsers: the ordinary prompt at once; after it fails, "Create a passkey" and "Try again". When Alcor's app opens new accounts itself (`signup: true` in the request, never for a partner), "Create a passkey" becomes "Create account" here and on `noAccountScreen` (which then drops the passkey's key card), and the first screen has it as a second button: the same window turns into the sign-up (`create: true`: a passkey, the phone, or a key in the browser) and answers with the new account's public keys in a refusal, `ok: false, rejected: true, signup: true, publicKey, credentialId, owner, key`; the app keeps them as an account in the making and asks for the name and the first deposit — one window, not a second one. A passkey found there with an account is an ordinary login. The app takes that answer only to a sign-in that offered it (`popup.ts`). With `signup: true` there is also a way back to the app's wallets for an account kept in WebAuth, Anchor or Cloud Wallet (2026-12-09: ~20 of ~50 who began a sign-up from Log in signed in with one after): "Log in with <wallets> instead" — a quiet link on the first screen, the second button after a lookup came back empty, on "no passkey on this device", on `noAccountScreen` and under a list of keys with no account; it answers `ok: false, rejected: true, otherWallet: true` and closes, signing nothing |
+| from the app, `kind: 'login'`, no keys on the device | `loginScreen` | "Log in to <app>", the button "Log in with my passkey". Where the browser can look without dialogs of its own (`canAskImmediately`: `getClientCapabilities().immediateGet`, Chrome 149+), the button asks this device only (`uiMode: 'immediate'`): no passkey here — or the browser's list dismissed, or incognito, where it always says no — is a `NotAllowedError` at once, and instead of the device's "use a phone or a security key" the window says there is no Alcor Signer passkey on this device: "Create a passkey" and "Use a passkey from another device" (the ordinary prompt, with the phone by QR). A key the quick lookup found without PRF is asked once more the ordinary way before the device counts as one without PRF. Other browsers: the ordinary prompt at once; after it fails, "Create a passkey" and "Try again". When the app opens new accounts itself (`signup: true` in the request: Alcor's app, or a site whose plugin has `onNewAccount`), "Create a passkey" becomes "Create account" here and on `noAccountScreen` (which then drops the passkey's key card), and the first screen has it as a second button: the same window turns into the sign-up (`create: true`: a passkey, the phone, or a key in the browser) and answers with the new account's public keys in a refusal, `ok: false, rejected: true, signup: true, publicKey, credentialId, owner, key`; the app keeps them as an account in the making and asks for the name and the first deposit — one window, not a second one. A passkey found there with an account is an ordinary login. The app takes that answer only to a sign-in that offered it (`popup.ts`). With `signup: true` from Alcor's app there is also a way back to the app's wallets for an account kept in WebAuth, Anchor or Cloud Wallet (2026-12-09: ~20 of ~50 who began a sign-up from Log in signed in with one after): "Log in with <wallets> instead" — a quiet link on the first screen, the second button after a lookup came back empty, on "no passkey on this device", on `noAccountScreen` and under a list of keys with no account; it answers `ok: false, rejected: true, otherWallet: true` and closes, signing nothing |
 | from the app, a key with no account | `noAccountScreen` | "no account" + the key to open it with |
 | from the app, `kind: 'login'` + `create: true`, no keys on the device | `loginScreen` | "Create jordan.al" — the name the app sends in `account`, shown only if it is an Antelope name; "Create your passkey" when it comes from a Log in window (`handOff`, set by the window itself: the name is asked after); else "Create your account" (tagline "No email. No KYC. No password.": the account opens later, and no network is named): the main button "Create a passkey", the link "I already have a passkey". The button's label follows the state (`onState`): after a failure "Try again"; key made, confirmation cancelled: "Confirm the passkey", and instead of "I already have a passkey" at the bottom, "Make a new passkey instead"; the device's passkey gave no PRF, or the device cannot hold one (`NotSupportedError`): calm text without red, the main button "Make it on my phone" (`cross-platform`, hint `hybrid`: the QR code at once), the link "Keep the key in this browser" (the key with 24 words; a newcomer is led to the phone first, the words being the one way back for a browser key). The browser remembers it (localStorage `alcor-vault-no-prf`, a flag with no data) and starts the next sign-up the same way; a key confirmed with PRF clears the flag. The person already chose "create" in the app, and the window does not send them looking for a key that does not exist: the system's "no keys" or a QR in answer to "Sign up" read as broken. A search that returned nothing (or was cancelled: WebAuthn does not tell them apart) leaves the same screen with a short line. Any passkey failure during creation adds "Continue without a passkey" under the error |
 | sign-up without a passkey | `deviceKeyFlow` → `wordsScreen` | After a passkey failure the row "Continue without a passkey" leads straight to the words: the row itself already said what it is, the rest are facts under the words. The screen with three tiles (`deviceKeyScreen`) appears only in a browser without WebAuthn, where the person has seen nothing yet. The key and the master key (`makeDeviceKey`) are made in memory, the words from the master key are shown with "Back to passkey" and Cancel; the "I saved" tick sits in the bottom panel next to Continue, not below the fold. Only after it the key is kept (`keepDeviceKey`) and the app gets `ok: true, publicKey` (`PUB_R1_`), `credentialId: null`, `owner` (K1 from the words, index 0), `key: 'device'`, `wordsSaved: true`. Closed the window on the words: nothing is left. A second sign-up on the same network hands out the same key |
 | from the app, `kind: 'login'` + `create: true`, the browser already has a key (any network) with no account on this one | `loginScreen` | "Create your account — This browser already has your key" and one button, "Continue with this browser key": the browser key is the same, this network's owner comes from its master key, no new words. The same screen after "Continue without a passkey" if a key is already here |
-| from the app, `kind: 'login'` + `create: true`, a new key | `createKeyFlow({ words: false })` | one passkey touch or two, as in key creation; no words and no keys screen: straight `ok: true, account: null`, `publicKey`, `credentialId`, `owner` (K1 from the root, index 0), `level: null`. The words come later, `kind: 'backup'`. For a partner, which cannot ask for `backup`, the words come first (`words: true`), then the same answer |
+| from the app, `kind: 'login'` + `create: true`, a new key | `createKeyFlow({ words: false })` | one passkey touch or two, as in key creation; no words and no keys screen: straight `ok: true, account: null`, `publicKey`, `credentialId`, `owner` (K1 from the root, index 0), `level: null`. The words come later, `kind: 'backup'`. For another site, which cannot ask for `backup`, the words come first (`words: true`), then the same answer |
 | from the app, `kind: 'login'` + `create: true`, a key with no account | `findKeyFlow({ ownerOn })` → `handKeysScreen` | signs nothing; owner is derived from the root of the same touch that found the key (node did not answer: one touch later, on the button); the button hands out `ok: true, account: null`, `publicKey` (`PUB_WA_` → active) and `owner` (K1 from the root, the first free index → owner). The app opens the account; the Signer finds it by the key next time |
 | from the app, `kind: 'create'` (`publicKey` is a hint) | `createScreen` | one more account under the passkey: the person is already signed in to the app and pays the factory from the current account. Signs nothing; on a passkey touch it derives owner at the first free index (`nextFreeIndex`), so the same 24 words bring back every account of the key. The hint picks the default passkey only if it is on the device; another one through "Use a different key". No keys on the device: find a passkey or create a new one (index 0, no words). Hands out `ok: true, account: null`, `publicKey`, `credentialId`, `owner`, `level: null` |
-| from the app, `kind: 'finish'` (`account`, `publicKey`, `owner`) | `finishScreen` | the first sign-in to an account opened with one owner key (every deposit address to WAX and XPR opens this way): the factory's digits-only memo (`contracts/account_factory`) puts one K1 into both owner and active. Nodes must agree that owner holds this key; the Signer derives it from the passkey's root (`ownerKeyOf`, no network) and signs `updateauth` active with it: + passkey, − owner key. Passkey already on active: no signature. The screen: "<name> is ready", the signing mode switch (Fast by default, as on a signing screen; none for a partner or a browser key) and "Log in": one click and **one touch for everything** — the touch brings the 24 words and the fast key's secret (`assertWithPrf`, two salts), so the same `updateauth` puts the passkey and, with Fast or Auto, the fast key on active, and the words follow on the next screen ("Save your recovery phrase", "Later" to skip). The answer is the sign-in's (`account`, `level` as chosen) plus `wordsSaved: true` when ticked — the app then asks no `backup`. The `onlyOurs` check before signing: active the owner key alone, or as a finish leaves it — the passkey alone or with this browser's fast key (`finishedActive`), so a window closed before replying is answered without a touch. Keys under Technical details |
+| from the app, `kind: 'finish'` (`account`, `publicKey`, `owner`) | `finishScreen` | the first sign-in to an account opened with one owner key (every deposit address to WAX and XPR opens this way): the factory's digits-only memo (`contracts/account_factory`) puts one K1 into both owner and active. Nodes must agree that owner holds this key; the Signer derives it from the passkey's root (`ownerKeyOf`, no network) and signs `updateauth` active with it: + passkey, − owner key. Passkey already on active: no signature. The screen: "<name> is ready", the signing mode switch (Fast by default, as on a signing screen; none for a browser key) and "Log in": one click and **one touch for everything** — the touch brings the 24 words and the fast key's secret (`assertWithPrf`, two salts), so the same `updateauth` puts the passkey and, with Fast or Auto, the fast key on active, and the words follow on the next screen ("Save your recovery phrase", "Later" to skip). The answer is the sign-in's (`account`, `level` as chosen) plus `wordsSaved: true` when ticked — the app then asks no `backup`. The `onlyOurs` check before signing: active the owner key alone, or as a finish leaves it — the passkey alone or with this browser's fast key (`finishedActive`), so a window closed before replying is answered without a touch. Keys under Technical details |
 | from the app, `kind: 'backup'` (`publicKey`) | `backupScreen` → `phraseScreen({ confirm: true })` | the words for the passkey with this key (on the device, otherwise a refusal): by a touch, "Done" only after the tick "I saved these words somewhere safe". Signs nothing; hands out `ok: true` without the words; close / Cancel is a refusal |
-| from the app, `kind: 'renameSign'` (`publicKey`, `owner`, `address`, `from`, `to`) | `renameScreen` | an owner key's signature under a deposit address rename (see "Deposit address rename"): no transaction, no key change. Hands out `account`, `expires`, `signature`. Refused for partners |
+| from the app, `kind: 'renameSign'` (`publicKey`, `owner`, `address`, `from`, `to`) | `renameScreen` | an owner key's signature under a deposit address rename (see "Deposit address rename"): no transaction, no key change. Hands out `account`, `expires`, `signature`. Refused for other sites |
 | from the app, `kind: 'sign'` | `confirmScreen` | summary, signer, signing mode as a row, on click the three modes with explanations (`modePicker`; takes effect from the next signature), buttons |
-| from the app, but the request never arrived | `timeoutScreen` | the list of allowed origins |
+| from another site, `kind: 'auto'` (`publicKey`, `account`, `contracts`) | `siteAutoScreen` | "Auto sign on <host>": a yellow banner on what it means, the contracts, the term (1 day, 7 days, until turned off), "Turn on Auto sign" — or "Turn on with passkey" where the account has no fast sign key yet. Answers `ok: true, until` |
+| from another site, a blocked origin | `refuseRequest` | "Blocked site", red; nothing signed |
+| home, Security → Connected sites | `sitesScreen`, `siteScreen` | each site and its Auto sign grants: turn one off, forget the site |
+| from the app, but the request never arrived | `timeoutScreen` | the list of allowed origins; for a site with an old plugin (no `#from=`), a line that it needs to update |
 | from the app, a permission change was sent | refusal | a "Rejected" screen, signing impossible |
 
 ### States people forget
@@ -713,6 +704,9 @@ transaction after it.
 | Passkey | every signature through the device | the passkey only |
 | Fast | by a button in the Alcor Signer window | + a browser key on active |
 | Auto | Alcor trades at once, no window; the rest as Fast | the same key; an `auto` flag on its IndexedDB record |
+
+Another site's Auto sign is separate: a grant per site and account (see "Other sites"),
+signed with the same fast sign key, never with Alcor's `auto` flag.
 
 A new account opened by a deposit (`finish`) gets its mode there, with the same touch
 that finishes it: no fast-sign touch on the first trade. Any other new account starts with

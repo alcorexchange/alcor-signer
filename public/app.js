@@ -59,11 +59,11 @@ import {
   switchRow,
   wordGrid,
 } from './ui.js'
-import { ALLOWED_APP_ORIGINS, APP_URL, CHAINS, DEFAULT_CHAIN, ENV, PARTNER_ORIGINS, chainById, isCpuPayerNoop, isPartner, userAuthorizations } from './chain.js'
+import { ALLOWED_APP_ORIGINS, ANTELOPE_NAME, APP_URL, alcorSignupUrl, CHAINS, DEFAULT_CHAIN, ENV, chainById, isBlockedSite, isCpuPayerNoop, isOtherSite, userAuthorizations } from './chain.js'
 import { explain } from './errors.js'
 import { formatBalance } from './format.js'
 import { accountId, cachedAccounts, cachedValue, rememberAccounts, rememberValue } from './cache.js'
-import { awaitRequest, isEmbedded, partnerRefusal, serveEmbedded } from './protocol.js'
+import { SITE_ORIGIN, awaitRequest, isEmbedded, serveEmbedded, siteRefusal } from './protocol.js'
 import {
   findPasskey,
   forgetMove,
@@ -91,6 +91,7 @@ import {
   scopeOf,
   setAutoSign,
 } from './session.js'
+import { AUTO_TERMS, autoContractsRefusal, forgetSite, grantAuto, listSites, markSeen, revokeAuto, siteAutoRefusal, siteGrant, siteSeen } from './sites.js'
 import { k1PublicKey, signK1 } from './k1.js'
 import {
   autoDeviceSigner,
@@ -148,8 +149,6 @@ import {
 import { describe, isAlcorTrade, summarize } from './summary.js'
 
 const appRoot = document.getElementById('app')
-
-const ANTELOPE_NAME = /^[a-z1-5.]{1,13}$/
 
 // Scroll `main` when the wheel is over the popup header or action bar.
 addEventListener(
@@ -274,8 +273,12 @@ const appName = (origin) => {
   }
 }
 
-// A partner's host alone can read like a part of Alcor, so its screens say whose it is.
-const partnerNote = (origin, text) => (isPartner(origin) ? note(`${appName(origin)} is not an Alcor site. ${text}`) : null)
+// Another site's screens: the host is in the title; the first time with it is said once.
+const siteNote = (origin, text = '') => {
+  if (!isOtherSite(origin)) return null
+  const line = `${siteSeen(origin) ? '' : `First time with ${appName(origin)}. `}${text}`.trim()
+  return line ? note(line) : null
+}
 
 // Current network: named by the request, or the default when opened directly.
 let chain = DEFAULT_CHAIN
@@ -301,7 +304,7 @@ async function homeScreen() {
   if (!passkeys.length && !devices.length) return welcomeScreen()
 
   // Security is about passkeys: their recovery words and replacing one. A browser key's words are in its own panel.
-  screen({ body: [accountsSection(passkeys, devices), passkeys.length ? securitySection(passkeys) : null, passkeys.length ? techDetails(passkeys) : null] })
+  screen({ body: [accountsSection(passkeys, devices), securitySection(passkeys, listSites()), passkeys.length ? techDetails(passkeys) : null] })
 }
 
 // A site cannot see whether a passkey exists without a prompt, so both answers get one
@@ -1610,8 +1613,11 @@ const submit = (on, passkey, actions, options) => submitWith(on, withPasskey(pas
 // Security leads to the passkeys: their words, replacing one and naming it all start from
 // the passkey itself, so no flow asks "which passkey?" on its own. A replace that stopped
 // halfway stays in sight here until it is finished.
-const securitySection = (passkeys) =>
-  section('security', [
+// Connected sites: the other sites used from this browser and the Auto sign each was given.
+const securitySection = (passkeys, sites) =>
+  !passkeys.length && !sites.length
+    ? null
+    : section('security', [
     options([
       ...passkeys.flatMap((passkey) => {
         const next = pendingMoveOf(passkey)
@@ -1628,15 +1634,92 @@ const securitySection = (passkeys) =>
             ]
           : []
       }),
-      tile({
-        icon: ICONS.key,
-        title: passkeys.length === 1 ? 'Your passkey' : 'Passkeys',
-        sub: 'Recovery phrase, replace, rename',
-        aside: icon(ICONS.chevron, 14),
-        onclick: () => passkeysScreen(),
-      }),
+      passkeys.length
+        ? tile({
+            icon: ICONS.key,
+            title: passkeys.length === 1 ? 'Your passkey' : 'Passkeys',
+            sub: 'Recovery phrase, replace, rename',
+            aside: icon(ICONS.chevron, 14),
+            onclick: () => passkeysScreen(),
+          })
+        : null,
+      sites.length
+        ? tile({
+            icon: ICONS.plug,
+            title: 'Connected sites',
+            sub: autoCount(sites) ? `${sites.length} · Auto sign on ${autoCount(sites)}` : String(sites.length),
+            aside: icon(ICONS.chevron, 14),
+            onclick: () => sitesScreen(),
+          })
+        : null,
     ]),
   ])
+
+const autoCount = (sites) => sites.filter((site) => site.auto.length).length
+
+const dayOf = (time) => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+const momentOf = (time) => new Date(time).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+// Each site, newest first; Auto sign ones say so. Nothing here reaches the chain: turning Auto
+// sign off is local, and the fast sign key stays on the account for Alcor and the button.
+function sitesScreen(notice = null) {
+  const sites = listSites()
+  if (!sites.length) return homeScreen()
+  screen({
+    body: [
+      pageTitle('Connected sites', 'Sites you used Alcor Signer with in this browser'),
+      notice ? note(notice) : null,
+      card(
+        sites.map((site) =>
+          tile({
+            icon: site.auto.length ? ICONS.auto : ICONS.plug,
+            tone: site.auto.length ? LEVEL_TONE.auto : '',
+            title: appName(site.origin),
+            sub: site.auto.length ? `Auto sign · since ${dayOf(site.seen)}` : `Since ${dayOf(site.seen)}`,
+            aside: icon(ICONS.chevron, 14),
+            onclick: () => siteScreen(site.origin),
+          })
+        )
+      ),
+    ],
+    back: () => homeScreen(),
+  })
+}
+
+function siteScreen(origin) {
+  const site = listSites().find((entry) => entry.origin === origin)
+  if (!site) return sitesScreen()
+  const host = appName(origin)
+  screen({
+    body: [
+      pageTitle(host, `Connected since ${dayOf(site.seen)}`),
+      ...site.auto.map((grant) =>
+        section(`auto sign · ${grant.account} on ${chainName(grant.chainId)}`, [
+          card([
+            ...grant.contracts.map((contract) => field('contract', contract)),
+            field('until', grant.until === null ? 'you turn it off' : momentOf(grant.until)),
+          ]),
+          inlineAction('Turn off Auto sign', ICONS.ban, () => {
+            revokeAuto(origin, grant)
+            siteScreen(origin)
+          }),
+        ])
+      ),
+      site.auto.length ? null : note(`${host} has no Auto sign: each of its requests opens this window.`),
+    ],
+    links: [
+      [
+        'Forget this site',
+        () => {
+          forgetSite(origin)
+          sitesScreen(`Forgot ${host}. Its next request is a first time again.`)
+        },
+        'danger',
+      ],
+    ],
+    back: () => sitesScreen(),
+  })
+}
 
 // A pick before a flow that is not about one passkey yet (an import, a new account).
 function withPickedPasskey(passkeys, title, then, { back = homeScreen } = {}) {
@@ -3166,7 +3249,7 @@ async function deviceKeyFlow({ out, reply, report, cancel, back = null }) {
     wordsScreen(root, {
       title: 'Your 24 words',
       // The trade-off above the fold: under the words it was a scroll away from the tick.
-      sub: 'Your key lives only in this browser. If it is cleared, these words bring the account back.',
+      sub: 'Save these words now. Your key lives only in this browser: on another computer, or after this browser is cleared, these words are how you log in.',
       facts: [
         // True as written: the key is non-extractable, never sent anywhere, and bound to this origin.
         'Only you hold the key: Alcor never sees it, and no website can read it.',
@@ -3239,13 +3322,16 @@ function offerWithoutPasskey(out, open) {
   )
 }
 
+// A computer, where a passkey can also be made on a phone over a QR code.
+const onDesktop = () => !matchMedia('(pointer: coarse)').matches
+
 // No WebAuthn at all: in-app browsers, old ones. A passkey is not worth offering there.
 const canMakePasskeys = () => Boolean(globalThis.PublicKeyCredential && navigator.credentials?.create)
 
 // What a sign-in or a sign-up tells the app about where it stopped: the step, the
 // WebAuthn error's name when its prompt failed, and the AAGUID of the passkey manager that
 // made a new key — from fixed lists and a fixed shape. No keys, no ids, no messages: the
-// app may be compromised, and a partner gets the same. An AAGUID names a product.
+// app may be compromised, and another site gets the same. An AAGUID names a product.
 // `login` — the first screen of a browser with no keys; `nopasskey` — the quick lookup
 // found no passkey on this device; `accounts` — the list of this browser's accounts;
 // `noaccount` — a passkey with no account here.
@@ -3265,12 +3351,12 @@ function loginScreen(incoming) {
   const { request, reply } = incoming
   const passkeys = loadPasskeys()
   const from = appName(request.appOrigin)
-  const partner = isPartner(request.appOrigin)
+  const site = isOtherSite(request.appOrigin)
   // The app opts in to open the account itself; without it "no account" stays a failure.
   const create = request.create === true
-  const seen = partnerNote(
+  const seen = siteNote(
     request.appOrigin,
-    create ? 'It will see the new account’s public keys, or the account you pick — nothing else.' : 'It will see the account name and public key, nothing else.'
+    create ? `${from} will see the new account’s public keys, or the account you pick — nothing else.` : `${from} will see the account name and public key, nothing else.`
   )
   const out = stack([])
   const cancel = cancelLink(reply)
@@ -3283,12 +3369,12 @@ function loginScreen(incoming) {
   // made now — the app asks for the name after.
   const newTitle = making ? `Create ${making}` : incoming.handOff === true ? 'Create your passkey' : 'Create your account'
 
-  // Alcor's app can open a new account itself (`signup: true` in a plain sign-in): someone
+  // A site that opens accounts itself (`signup: true` in a plain sign-in; the plugin's `onNewAccount`): someone
   // new who pressed Log in makes the account's keys right here, in this window, as a sign-up
   // does (`create`), instead of meeting a passkey with no account under it, or a second
   // window. New keys go back as a refusal with `signup` and the public keys — the app's cue
   // to ask for a name and the first deposit; a passkey found with an account here is a login.
-  const toSignup = request.signup === true && !create && !partner
+  const toSignup = request.signup === true && !create
   const handBack = (result) =>
     result?.ok && result.account === null
       ? reply({
@@ -3310,8 +3396,8 @@ function loginScreen(incoming) {
   const signupButton = (kind) => button('Create account', wantsSignup, kind)
   // An account in WebAuth, Anchor or Cloud Wallet, not here: back to the app's wallets, which it
   // shows again (12-01…12-08: ~20 of ~50 who began a sign-up from this window signed in with one
-  // after). Only where the app opens accounts itself (`toSignup`): Alcor's own, which takes the answer.
-  const leaveForOtherWallet = toSignup
+  // after). Only where Alcor's app opens accounts itself: it is the one that takes the answer.
+  const leaveForOtherWallet = toSignup && !site
     ? () => {
         reply({ ok: false, ...OTHER_WALLET })
         window.close()
@@ -3337,7 +3423,7 @@ function loginScreen(incoming) {
   const noAccount = (passkey, owner) => {
     if (create) return handKeysScreen({ passkey, owner, from, seen, reply, back: again })
     report('noaccount')
-    noAccountScreen(passkey, reply, again, toSignup ? () => createOn(passkey) : null, leaveForOtherWallet)
+    noAccountScreen(passkey, reply, again, toSignup ? () => createOn(passkey) : null, leaveForOtherWallet, site && !toSignup ? { from, url: alcorSignupUrl(chain) } : null)
   }
 
   const added = (passkey, owner) =>
@@ -3365,12 +3451,12 @@ function loginScreen(incoming) {
       forgetRoot(root)
     }
   }
-  // A partner cannot ask for the words later (`backup` is Alcor's): a new key shows them now.
+  // Another site cannot ask for the words later (`backup` is Alcor's): a new key shows them now.
   const createNew = (options = {}) =>
     create
-      ? createKeyFlow(out, newKeys(reply), { words: partner, report, ...options })
+      ? createKeyFlow(out, newKeys(reply), { words: site, report, ...options })
       : toSignup
-        ? createKeyFlow(out, newKeys(handBack), { words: false, report, ...options })
+        ? createKeyFlow(out, newKeys(handBack), { words: site, report, ...options })
         : createKeyFlow(
           out,
           (passkey, root) => {
@@ -3408,8 +3494,14 @@ function loginScreen(incoming) {
       noprf: 'Make it on my phone',
       nosupport: 'Make it on my phone',
     }
+    // Where the browser can look for a passkey without a dialog, "Create" looks first and makes
+    // one only if none is here: a second passkey is a second set of 24 words. Elsewhere the
+    // way to the passkey already made is a button, not a link under it.
+    const looksFirst = canAskImmediately()
     const TEXT = {
-      passkey: 'Your key is a passkey, unlocked the way you unlock this device. Alcor never sees it.',
+      passkey: looksFirst
+        ? 'Your key is a passkey, unlocked the way you unlock this device. Alcor never sees it.'
+        : 'Your key is a passkey, unlocked the way you unlock this device. Used Alcor Signer before? Log in with that passkey — a new one comes with new 24 words.',
       noprf: 'Passkeys on this device can’t be used for an Alcor account. Make it on your phone instead: scan the QR code with its camera. Or keep the key in this browser, backed up by 24 words.',
       nosupport: `${CANT_KEEP_HERE} Or keep the key in this browser, backed up by 24 words.`,
     }
@@ -3422,17 +3514,24 @@ function loginScreen(incoming) {
       if (current !== 'noprf' && current !== 'nosupport') offerWithoutPasskey(out, () => browserKey(again))
     }
     const tryPasskey = (extra = {}) => createNew({ onFail: offer, onState: draw, resetLink: false, phoneDetour: false, ...extra })
+    // A passkey found on this device goes on as a found one (`added`): its next account, no new key.
+    const lookThenCreate = () =>
+      findKeyFlow(out, added, {
+        ownerOn,
+        report,
+        immediate: true,
+        onFail: (error) => (error?.name === 'NotAllowedError' ? (out.replaceChildren(), tryPasskey()) : out.replaceChildren(failure(error))),
+      })
+    const findMine = () =>
+      findKeyFlow(out, added, {
+        ownerOn,
+        report,
+        onFail: (error) =>
+          out.replaceChildren(error?.name === 'NotAllowedError' ? note('No passkey came back. New here? Create one.') : failure(error)),
+      })
     const links = {
-      find: [
-        'I already have a passkey',
-        () =>
-          findKeyFlow(out, added, {
-            ownerOn,
-            report,
-            onFail: (error) =>
-              out.replaceChildren(error?.name === 'NotAllowedError' ? note('No passkey came back. New here? Create one.') : failure(error)),
-          }),
-      ],
+      find: ['I already have a passkey', findMine],
+      phone: ['Create it on my phone', () => tryPasskey({ phone: true })],
       makeNew: [
         'Make a new passkey instead',
         () => {
@@ -3445,9 +3544,11 @@ function loginScreen(incoming) {
     }
     const go = button(
       LABEL.fresh,
-      () => (current === 'noprf' || current === 'nosupport' ? tryPasskey({ phone: true }) : tryPasskey()),
+      () =>
+        current === 'noprf' || current === 'nosupport' ? tryPasskey({ phone: true }) : current === 'fresh' && looksFirst ? lookThenCreate() : tryPasskey(),
       'primary'
     )
+    const findButton = button('I already have a passkey', findMine)
     function draw(next) {
       current = next
       go.textContent = LABEL[next]
@@ -3456,10 +3557,12 @@ function loginScreen(incoming) {
       if (noPrf || noSupport) out.replaceChildren()
       const icon = noPrf ? ICONS.lock : noSupport ? ICONS.phone : ICONS.key
       const text = noPrf ? TEXT.noprf : noSupport ? TEXT.nosupport : TEXT.passkey
+      const pending = next === 'pending'
+      const shown = noPrf || noSupport ? links.browser : pending ? links.makeNew : looksFirst ? links.find : null
       screen({
         body: [state({ icon, title: newTitle, tagline: NEW_TAGLINE, text }), seen, out],
-        actions: [go],
-        links: [{ pending: links.makeNew, noprf: links.browser, nosupport: links.browser }[next] ?? links.find, cancel],
+        actions: [go, !noPrf && !noSupport && !pending && !looksFirst ? findButton : null],
+        links: [shown, !noPrf && !noSupport && !pending && onDesktop() ? links.phone : null, cancel],
       })
     }
     draw(noPrfHere() ? 'noprf' : 'fresh')
@@ -3621,8 +3724,8 @@ function loginScreen(incoming) {
       back: again,
       cancel,
       run: async (work) => {
-        // The mode steers Alcor's iframe; a partner has none.
-        const level = partner ? null : await (entry.device ? deviceLevel(entry) : signingLevel(entry)).catch(() => null)
+        // The mode steers Alcor's iframe; another site has none.
+        const level = site ? null : await (entry.device ? deviceLevel(entry) : signingLevel(entry)).catch(() => null)
         const { publicKey, credentialId = null } = entry.passkey ?? entry.device
         replyAndClose(reply, work, { ok: true, publicKey, credentialId, account: entry.name, level })
       },
@@ -3756,23 +3859,25 @@ const pick = ({ face, title, sub, onclick }) =>
 
 // `wantsSignup` — the app opens new accounts itself (`toSignup` in `loginScreen`): that is the
 // main way on, and importing one from another wallet the second.
-function noAccountScreen(passkey, reply, again, wantsSignup = null, otherWallet = null) {
-  const importWallet = () =>
-    importScreen(passkey, { back: () => noAccountScreen(passkey, reply, again, wantsSignup, otherWallet), done: again })
+// `onAlcor` — another site that opens no accounts: the account is opened on Alcor with this
+// passkey (`alcorSignupUrl`), then the person logs in to the site; `url` is null where Alcor
+// opens none on this network.
+function noAccountScreen(passkey, reply, again, wantsSignup = null, otherWallet = null, onAlcor = null) {
+  const back = () => noAccountScreen(passkey, reply, again, wantsSignup, otherWallet, onAlcor)
+  const importWallet = () => importScreen(passkey, { back, done: again })
+  const openOnAlcor = onAlcor?.url ? () => window.open(onAlcor.url, '_blank', 'noopener') : null
+  const text = wantsSignup
+    ? otherWallet
+      ? `No account uses this passkey yet. Create one — a name and a first deposit. Already have a ${chain.name} account in another wallet? Log in with it.`
+      : 'No account uses this passkey yet. Create one — a name and a first deposit — or import one you have in Anchor or another wallet.'
+    : openOnAlcor
+      ? `No ${chain.name} account uses this passkey yet. Open one on Alcor with this passkey, then log in to ${onAlcor.from}. Have one in Anchor or another wallet? Import it.`
+      : `No ${chain.name} account uses this passkey yet. Have one in Anchor or another wallet? Import it with its private key.`
   screen({
     body: [
-      state({
-        icon: ICONS.user,
-        tone: 'amber',
-        title: 'No account yet',
-        text: wantsSignup
-          ? otherWallet
-            ? `No account uses this passkey yet. Create one — a name and a first deposit. Already have a ${chain.name} account in another wallet? Log in with it.`
-            : 'No account uses this passkey yet. Create one — a name and a first deposit — or import one you have in Anchor or another wallet.'
-          : `No ${chain.name} account uses this passkey yet. Have one in Anchor or another wallet? Import it with its private key.`,
-      }),
+      state({ icon: ICONS.user, tone: 'amber', title: 'No account yet', text }),
       // The key matters to an import (which account it goes on); to someone creating one, it is noise.
-      ...(wantsSignup ? [] : [card([field('passkey', mono(passkey.publicKey))])]),
+      ...(wantsSignup || openOnAlcor ? [] : [card([field('passkey', mono(passkey.publicKey))])]),
     ],
     // A new account first; an account in another wallet, second; carrying one over with its key, last.
     actions: wantsSignup
@@ -3781,8 +3886,12 @@ function noAccountScreen(passkey, reply, again, wantsSignup = null, otherWallet 
           otherWallet ? button(`Log in with ${otherWalletsOn(chain)} instead`, otherWallet) : null,
           button('Import a wallet', importWallet),
         ]
-      : [button('Import a wallet', importWallet, 'primary')],
+      : openOnAlcor
+        ? [button('Open an account on Alcor', openOnAlcor, 'primary'), button('Import a wallet', importWallet)]
+        : [button('Import a wallet', importWallet, 'primary')],
     links: [
+      // Back from Alcor with the account opened: the lookup again, now finding it.
+      openOnAlcor ? ['I opened it — log in', again] : null,
       [
         'Close',
         () => {
@@ -4059,7 +4168,6 @@ function finishScreen({ request, reply }) {
   const device = passkey ? null : findDeviceKey(String(request.publicKey ?? ''))
   const key = passkey ?? device
   const cancel = cancelLink(reply)
-  const partner = isPartner(request.appOrigin)
 
   // Name and key come from the app and reach the screen and the transaction.
   if (!ANTELOPE_NAME.test(name) || !owner.startsWith('PUB_K1_')) {
@@ -4072,10 +4180,9 @@ function finishScreen({ request, reply }) {
   }
 
   const scope = scopeOf(chain, name, 'active')
-  // The mode steers Alcor's iframe; a partner has none, and its account signs with the passkey.
-  let choice = device ? 'fast' : partner ? 'passkey' : 'fast'
+  let choice = 'fast'
   const answer = (out, extra = {}) =>
-    replyAndClose(reply, out, { ok: true, publicKey: key.publicKey, credentialId: passkey?.credentialId ?? null, account: name, level: partner ? null : choice, ...extra })
+    replyAndClose(reply, out, { ok: true, publicKey: key.publicKey, credentialId: passkey?.credentialId ?? null, account: name, level: choice, ...extra })
 
   const notOurs = () =>
     new Error(
@@ -4189,7 +4296,7 @@ function finishScreen({ request, reply }) {
           : `Log in to ${from} with it. This first time, your passkey starts signing for ${name} — one confirmation, nothing moves.`,
       }),
       // The same switch as on a signing screen, chosen before the one touch that sets it up.
-      passkey && !partner
+      passkey
         ? card([
             modePicker({
               label: 'signing mode',
@@ -4450,8 +4557,9 @@ async function confirmScreen({ request, reply }) {
   // A browser key signs like a fast sign key, with no passkey behind it (README «Аккаунт без passkey»).
   const device = passkey ? null : findDeviceKey(String(request.publicKey ?? ''))
   const from = appName(request.appOrigin)
-  // A partner gets the window only: no Auto sign, and the mode is not changed from its page.
-  const partner = isPartner(request.appOrigin)
+  // Another site gets the window only: the mode is not changed from its page, and Auto sign
+  // is only the one the person gave this site (`siteAutoScreen`).
+  const site = isOtherSite(request.appOrigin)
 
   if (!passkey && !device) {
     refuseRequest(reply, { title: 'Unknown key', text: 'This key was not created here.', error: 'Unknown key' })
@@ -4555,17 +4663,17 @@ async function confirmScreen({ request, reply }) {
   const current = session ? (session.auto ? 'auto' : 'fast') : 'passkey'
   // A new account starts on Fast: offered until the person picks a mode for it.
   const offered =
-    !partner && current === 'passkey' && choosable && signers.length === 1 && !cachedValue('picked', accountId(chain.chainId, signer.actor))
+    !site && current === 'passkey' && choosable && signers.length === 1 && !cachedValue('picked', accountId(chain.chainId, signer.actor))
       ? 'fast'
       : current
   let choice = offered
 
   // Known only for one signer on the working permission, and with the node's answer:
   // a guessed "passkey" would switch the app off the iframe for an Auto account.
-  if (!partner && signers.length === 1 && signer.permission === chain.permission && auth) level = current
+  if (!site && signers.length === 1 && signer.permission === chain.permission && auth) level = current
 
   // The mode belongs to one account: with several signers there is none to pick.
-  const levels = signers.length === 1 && !partner
+  const levels = signers.length === 1 && !site
     ? [
         modePicker({
           label: 'signing mode',
@@ -4685,10 +4793,23 @@ async function confirmScreen({ request, reply }) {
 
   const confirm = signButton(session ? 'Confirm' : 'Confirm with passkey', finish)
 
+  // Auto sign: Alcor's — only Alcor trades (`autoRefusal`); another site's — only what the
+  // person allowed it (`siteAutoRefusal`), from the built transaction. Null — sign at once.
+  const grant = site && signer ? siteGrant(request.appOrigin, scopeOf(chain, signer.actor, signer.permission)) : null
+  const autoStop = !session
+    ? 'No fast sign key'
+    : site
+      ? siteAutoRefusal({ grant, now: Date.now(), signers, actions: built.actions, warnings: built.warnings, risks: summary.risks })
+      : session.auto
+        ? autoRefusal(chain, built)
+        : 'Auto sign is off'
+
   screen({
     body: [
       pageTitle(summary.heading ? [`${summary.heading.lead} `, accountTag(summary.heading.account)] : summary.title, `From ${from}`),
-      partnerNote(request.appOrigin, 'Check what it asks you to sign.'),
+      siteNote(request.appOrigin),
+      // The site has Auto sign and this one still asks: say why, so the window is no surprise.
+      grant && autoStop ? note(`Auto sign for ${from} did not sign this: ${autoStop.replace(/\.$/, '')}.`) : null,
       // Risks first: a long list of amounts must not push them under the fold.
       ...[...built.warnings, ...summary.risks].map((risk) => banner(risk.kind, risk.text)),
       summary.flows.length
@@ -4714,9 +4835,8 @@ async function confirmScreen({ request, reply }) {
     links: [reject],
   })
 
-  // Auto sign: sign and close at once, only what `autoRefusal` lets through.
   // Otherwise, or on failure, the screen stays, ready for a manual confirm.
-  if (!partner && session?.auto && !autoRefusal(chain, built)) {
+  if (autoStop === null) {
     setBusy(confirm, 'Auto sign')
     try {
       answer({ ok: true, ...(await signTransactionWithSession(session, built.transaction, built.chainId, built.actions)) })
@@ -4725,6 +4845,93 @@ async function confirmScreen({ request, reply }) {
     } catch (error) {
       out.replaceChildren(failure(error))
       setBusy(confirm, null)
+    }
+  }
+}
+
+// `auto` from another site: the person lets it sign actions on its contracts without a
+// window, for a term they pick. The site asks; the decision is here, on a screen with the
+// account, the contracts and what it means, by a click. Signs with the fast sign key, which
+// the passkey adds first where the account has none (a permission change, started here).
+async function siteAutoScreen({ request, reply }) {
+  const from = appName(request.appOrigin)
+  const passkey = findPasskey(String(request.publicKey ?? ''))
+  const device = passkey ? null : findDeviceKey(String(request.publicKey ?? ''))
+  const account = String(request.account ?? '')
+  const contracts = request.contracts
+  const cancel = cancelLink(reply)
+
+  if (!passkey && !device) {
+    refuseRequest(reply, { title: 'Unknown key', text: 'This key was not created here.', error: 'Unknown key' })
+    return
+  }
+  if (!ANTELOPE_NAME.test(account)) {
+    refuseRequest(reply, { text: 'The site named an account that cannot exist.' })
+    return
+  }
+  const wrong = autoContractsRefusal(contracts, account)
+  if (wrong) {
+    refuseRequest(reply, { text: wrong })
+    return
+  }
+
+  const title = pageTitle(`Auto sign on ${from}`, `${account} on ${chain.name}`)
+  screen({ body: [title, status('Checking the account')], links: [cancel] })
+  const ticket = screens
+
+  // A site may name any account: this key must sign for it alone.
+  const scope = scopeOf(chain, account, chain.permission)
+  const auth = await readAuthority({ actor: account, permission: chain.permission })
+  if (screens !== ticket) return
+  if (!auth) {
+    refuseRequest(reply, { title: 'Could not check it', text: 'The network did not answer. Nothing changed — try again.' })
+    return
+  }
+  if (!signsAlone(auth, (passkey ?? device).publicKey)) {
+    refuseRequest(reply, { text: `This key does not sign for ${account} on ${chain.name}.` })
+    return
+  }
+  const hot = passkey ? await loadHotKey(scope).catch(() => null) : null
+  if (screens !== ticket) return
+  // A browser key's account signs with that key; a passkey's, with its fast sign key.
+  const hasKey = Boolean(device) || Boolean(hot && signsAlone(auth, hot.publicKey))
+
+  let term = AUTO_TERMS[0].value
+  const out = stack([])
+  const go = signButton(hasKey ? 'Turn on Auto sign' : 'Turn on with passkey', turnOn)
+
+  screen({
+    body: [
+      title,
+      siteNote(request.appOrigin),
+      banner(
+        'warn',
+        `${from} will sign actions on these contracts for ${account} with no window to check them. If ${from} is hacked, whoever controls it can do anything these contracts allow with ${account}, until the term ends or you turn Auto sign off. Transfers always ask.`
+      ),
+      section('contracts', [card(contracts.map(line))]),
+      section('for how long', [segmented(AUTO_TERMS.map((option) => [option.value, option.name]), term, (value) => (term = value))]),
+      hasKey
+        ? null
+        : note(
+            `Auto sign uses a key kept in this browser. Turning it on adds that key to ${account}: one confirmation with your passkey. After that ${account} also signs with a button here, without the passkey (Fast sign), on every site.`
+          ),
+      note('Turn it off any time in Alcor Signer, under Connected sites.'),
+      out,
+    ],
+    actions: [go],
+    links: [cancel],
+  })
+
+  async function turnOn() {
+    out.replaceChildren()
+    setBusy(go, hasKey ? 'Saving' : 'Waiting for your passkey')
+    try {
+      if (!hasKey) await enableFastSign({ chain, name: account, permission: chain.permission, passkey })
+      const grant = grantAuto(request.appOrigin, scope, contracts, term)
+      replyAndClose(reply, out, { ok: true, until: grant.until })
+    } catch (error) {
+      out.replaceChildren(failure(error))
+      setBusy(go, null)
     }
   }
 }
@@ -4810,7 +5017,7 @@ async function proveScreen({ request, reply }) {
   screen({
     body: [
       pageTitle('Prove it’s you', `From ${from}`),
-      partnerNote(request.appOrigin, 'Sign only if you trust it with proof of this account.'),
+      siteNote(request.appOrigin),
       section('message', [card([el('p', { className: 'proof-statement', textContent: fields.statement })])]),
       section('signing as', [
         signerRow({ name: fields.account, permission: fields.permission, network: chain, level: null }),
@@ -5099,9 +5306,11 @@ function timeoutScreen() {
         icon: ICONS.plug,
         tone: 'amber',
         title: 'No request arrived',
-        text: 'The app opened this window but sent nothing. Go back to the app and try again.',
+        text: SITE_ORIGIN
+          ? 'The site opened this window but sent nothing. Go back to it and try again.'
+          : 'The app opened this window but sent nothing. Go back to the app and try again. On another site, its Alcor Signer plugin may be out of date: the site needs to update it.',
       }),
-      section('accepted from', [card([...ALLOWED_APP_ORIGINS, ...PARTNER_ORIGINS].map(line))]),
+      section('accepted from', [card([...ALLOWED_APP_ORIGINS, ...(SITE_ORIGIN ? [SITE_ORIGIN] : [])].map(line))]),
       ENV === 'dev'
         ? note(
             'localhost, [::1] and 127.0.0.1 are three different origins, even when they are one dev server. ' +
@@ -5150,11 +5359,14 @@ if (isEmbedded()) {
   // The app gets one reply; later ones (home after replying, pagehide after Done) are dropped.
   if (!incoming.timedOut) {
     const send = incoming.reply
+    const origin = incoming.request.appOrigin
     let answered = false
     incoming.reply = (result) => {
       if (answered) return
       answered = true
       leaveRequest = null
+      // A site is connected once something went through with it: the next time is not a first.
+      if (result.ok && isOtherSite(origin)) markSeen(origin)
       send(result)
     }
     leaveRequest = () => incoming.reply({ ok: false, ...CANCELLED })
@@ -5175,8 +5387,13 @@ if (isEmbedded()) {
       throw error
     }
 
-    const refusal = isPartner(incoming.request.appOrigin) ? partnerRefusal(incoming.request) : null
-    if (refusal) refuseRequest(incoming.reply, { title: 'Not supported', text: refusal })
+    const origin = incoming.request.appOrigin
+    const site = isOtherSite(origin)
+    const refusal = site ? siteRefusal(incoming.request) : null
+    if (isBlockedSite(origin)) {
+      refuseRequest(incoming.reply, { title: 'Blocked site', text: `${appName(origin)} was reported as a scam. Alcor Signer does not sign in or sign anything for it.` })
+    } else if (refusal) refuseRequest(incoming.reply, { title: 'Not supported', text: refusal })
+    else if (incoming.request.kind === 'auto' && site) await siteAutoScreen(incoming)
     else if (incoming.request.kind === 'login') loginScreen(incoming)
     else if (incoming.request.kind === 'finish') finishScreen(incoming)
     else if (incoming.request.kind === 'backup') backupScreen(incoming)

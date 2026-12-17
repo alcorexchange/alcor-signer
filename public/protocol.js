@@ -1,31 +1,50 @@
-// The vault's half of the app ↔ vault protocol.
-//
-// ⚠️ PROTOTYPE STUB. In prod actions come through a relay by reqId (§7): the app stores
-// the request and the vault fetches it, leaving nothing in the URL or window for the app
-// to control. Here it's a direct postMessage from the opener. Replace entirely then.
-//
-// Already real: origin is checked on both ends, targetOrigin is explicit, never '*'.
+// The vault's half of the app ↔ vault protocol: postMessage with the window that
+// opened it (or, for Alcor's Auto sign, the page that framed it). The origin is checked
+// on both ends, targetOrigin is explicit, never '*'.
 
-import { ALLOWED_APP_ORIGINS, PARTNER_ORIGINS } from './chain.js'
+import { ALLOWED_APP_ORIGINS, ENV } from './chain.js'
 
-// A window answers Alcor and partners; the iframe (`serveEmbedded`) only Alcor.
-const WINDOW_ORIGINS = [...ALLOWED_APP_ORIGINS, ...PARTNER_ORIGINS]
-
-// The plugin ships on npm apart from this site, so a partner names the protocol it speaks.
+// The plugin ships on npm apart from this site, so a site names the protocol it speaks.
 // Alcor's app deploys with the Signer and sends none.
-export const PARTNER_PROTOCOL = 1
+// v2: the site names its origin in the window's address (`#from=`).
+export const SITE_PROTOCOL = 2
+
+// Kinds another site may ask for; the rest (backup, finish, settings…) are Alcor's flows.
+const SITE_KINDS = new Set(['login', 'sign', 'prove', 'auto'])
 
 /**
- * Why a partner's request is refused, or null. A partner signs in, gets the public keys
- * for an account it opens itself (`login` + `create`), asks for signatures and proofs.
+ * Why another site's request is refused, or null. A site signs in, gets the public keys
+ * for an account it opens itself (`login` + `create`), asks for signatures and proofs,
+ * and asks the person to turn on Auto sign for its contracts (`auto`).
  */
-export function partnerRefusal(request) {
-  if (request.version !== PARTNER_PROTOCOL) {
+export function siteRefusal(request) {
+  if (request.version !== SITE_PROTOCOL) {
     return 'This site uses a version of the Alcor Signer plugin this window does not speak. The site needs to update it.'
   }
-  if (request.kind === 'login' || request.kind === 'sign' || request.kind === 'prove') return null
-  return 'Other sites can only sign in, open an account, ask for signatures and ask to prove an account.'
+  if (SITE_KINDS.has(request.kind)) return null
+  return 'Other sites can only sign in, open an account, ask for signatures and proofs, and ask for Auto sign.'
 }
+
+/**
+ * The opener's origin as the site names it in the window's address (`#from=<origin>`), or
+ * null. Only a bare https origin. It is no proof of anything: the browser delivers
+ * `vault:ready` to it only if the opener really is that origin, and a request is taken
+ * only with that `event.origin`.
+ */
+export function siteOriginFrom(hash) {
+  const value = new URLSearchParams(String(hash ?? '').replace(/^#/, '')).get('from')
+  if (!value) return null
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && url.origin === value ? value : null
+  } catch {
+    return null
+  }
+}
+
+// An unknown host (preview, mirror) talks to no one: nor to Alcor, nor to other sites.
+export const SITE_ORIGIN = ENV && typeof location !== 'undefined' ? siteOriginFrom(location.hash) : null
+const WINDOW_ORIGINS = [...new Set([...ALLOWED_APP_ORIGINS, ...(SITE_ORIGIN ? [SITE_ORIGIN] : [])])]
 
 /**
  * @returns {Promise<{request: object, reply: (result: object) => void, progress: (step: object) => void}> | null}
@@ -42,7 +61,7 @@ export function awaitRequest() {
     const onMessage = (event) => {
       if (!WINDOW_ORIGINS.includes(event.origin)) {
         if (String(event.data?.type ?? '').startsWith('vault:')) {
-          console.warn('[vault] IGNORED request from', event.origin, '— not an app or a partner')
+          console.warn('[vault] IGNORED request from', event.origin, '— not the app or the site that opened this window')
         }
         return
       }

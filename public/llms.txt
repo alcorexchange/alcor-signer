@@ -22,6 +22,8 @@ Each account has one mode per browser:
 - **Fast** — a browser key added to the account's `active` permission. Signs with a button in the Alcor Signer window, no Face ID. The key is a non-extractable WebCrypto key, derived again from the passkey if the browser data is cleared.
 - **Auto** — Alcor trades (swaps, limit orders, liquidity, staking on Alcor contracts) are signed at once, without a window. Anything else opens the window as in Fast. A trade with no minimum to receive, an unknown memo or a recipient other than the signer always opens the window.
 
+**Auto sign for another site** is a separate grant the person gives one site, in the Alcor Signer window, for the contracts the site names: for 1 day, 7 days or until turned off. The window then signs that site's actions on those contracts by itself and closes. Transfers, any other contract, and anything the screen would warn about still wait for a click. Grants are listed under Connected sites, where each can be turned off.
+
 Permission changes (`updateauth`, `linkauth` and the like, `setcode`, `setabi`, any `eosio.msig` action) are never accepted from an app. They are started only inside Alcor Signer and always signed with the passkey.
 
 ## How it protects the user
@@ -46,14 +48,13 @@ All four share one passkey and one recovery phrase. EVM networks are planned thr
 ## Who can use it
 
 - **Alcor Exchange apps** (`alcor.exchange`, `app.alcor.exchange` and the network subdomains) get everything above, Auto sign included.
-- **Other dApps** connect through the WharfKit wallet plugin `@alcorexchange/wallet-plugin-alcor-signer`. This is early access: Alcor Signer answers only the sites on its list. To get listed, write to the Alcor team in Telegram, [t.me/alcorexchange](https://t.me/alcorexchange), with the exact origins (production and staging, with `https://` and the port). Requests from any other site are ignored: the plugin reports that the window "did not open in time, or does not accept requests from" the site.
+- **Any other dApp** on https connects through the WharfKit wallet plugin `@alcorexchange/wallet-plugin-alcor-signer`. Nothing to register: install the plugin and it works.
 
 A dApp gets the Alcor Signer window and nothing more:
 
-- Sign in to an existing account, get the public keys for a new account, sign transactions, and ask for a proof of the account. A dApp can't open account settings or change keys.
-- **The Signer signs; the dApp opens accounts.** For a new user the dApp calls `createAccountKeys` (plugin 0.3.0): the window makes a passkey (or uses one already there), shows its 24 words and returns only public keys, `owner` (`PUB_K1_`, from the words) and `active` (the passkey, `PUB_WA_`). The dApp opens the account with them when it chooses, through Alcor's account factory (one transfer: on WAX at least 2 WAX to `al` with the memo `<nick>.al:<owner>:<active>`), paid by the dApp or by the person, then signs in with `sessionKit.login()`. Guide: [New accounts](https://docs.alcor.exchange/alcor-signer/new-accounts).
-- Every transaction opens the window and takes a click. No Auto sign, and the dApp can't read or change the signing mode. If the user has turned on Fast, it signs with the button, without Face ID.
-- The sign-in and signing screens say the site is not an Alcor site.
+- Sign in to an existing account, get the public keys for a new account, sign transactions, ask for a proof of the account, and ask the person to turn on Auto sign for its contracts. A dApp can't open account settings or change keys.
+- **The Signer signs; the dApp opens accounts.** For a new user the dApp either calls `createAccountKeys`, or gives the plugin an `onNewAccount` callback, which "Create account" in the Log in window hands the new keys. Either way the window makes a passkey (or uses one already there), shows its 24 words and returns only public keys, `owner` (`PUB_K1_`, from the words) and `active` (the passkey, `PUB_WA_`). The dApp opens the account with them, through Alcor's account factory (one transfer: on WAX at least 2 WAX to `al` with the memo `<nick>.al:<owner>:<active>`) or otherwise, then signs in with `sessionKit.login()`. Guide: [New accounts](https://docs.alcor.exchange/alcor-signer/new-accounts). A dApp that opens no accounts sends a new user to open one on Alcor with the same passkey, from the Signer window.
+- Every transaction opens the window. It takes a click, unless the person turned on Auto sign for this dApp and the transaction is within it. If the user has turned on Fast, the click needs no Face ID.
 - No embedding: a dApp can't put Alcor Signer in an iframe.
 - The dApp pays its own CPU and NET.
 - The rest is as for Alcor: Alcor Signer builds the transaction, and permission changes are never signed for an app.
@@ -105,4 +106,4 @@ Verify on the server that relies on it: rebuild the text from `fields`, check th
 - [Plugin source](https://github.com/alcorexchange/wallet-plugin-alcor-signer)
 - [Developer guide](https://docs.alcor.exchange/alcor-signer): integration, proofs, errors, for people and agents
 - [Examples](https://github.com/alcorexchange/alcor-examples): opening an account for a user (`18-open-account.ts`), proof verification on a backend and in a contract
-- [Alcor in Telegram](https://t.me/alcorexchange): getting a site listed, questions
+- [Alcor in Telegram](https://t.me/alcorexchange): questions
