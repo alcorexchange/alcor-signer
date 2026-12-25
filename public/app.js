@@ -259,6 +259,54 @@ function refuseRequest(reply, { title = 'Request rejected', text, error = text, 
   reply({ ok: false, error })
 }
 
+const KEY_NOT_HERE = 'Unknown key'
+
+/**
+ * The app asks for a key this browser does not know: made on another device, or this
+ * browser's data was cleared. A passkey may still be at hand — synced, or on a phone — so
+ * the person can find it here instead of meeting a dead end.
+ *
+ * Finding signs nothing. `retry` starts the request's own screen from scratch, with all
+ * its checks and its own click, and only for the very key asked for: another passkey is
+ * never put in its place. `publicKey` comes from the app: it is only compared and shown.
+ *
+ * Close answers `Unknown key`, and the app drops that login (`KEY_NOT_HERE` in its
+ * `VaultSigner.ts`): change the text there too.
+ */
+function keyNotHere({ request, reply }, retry) {
+  const asked = String(request.publicKey ?? '')
+  // A browser key never leaves its browser, and anything else is no key of ours: nothing to find.
+  if (!/^PUB_WA_[1-9A-HJ-NP-Za-km-z]+$/.test(asked)) {
+    refuseRequest(reply, { title: 'Key not in this browser', text: 'Nothing was signed. Go back and log in again.', error: KEY_NOT_HERE })
+    return
+  }
+
+  const from = appName(request.appOrigin)
+  const out = stack([])
+  const find = () => {
+    const ticket = screens
+    findKeyFlow(out, (passkey) => {
+      // Went home during the prompt: the app already heard "cancelled".
+      if (screens !== ticket) return
+      if (passkey.publicKey === asked) return retry()
+      out.replaceChildren(
+        banner('info', `That is another passkey, not the one ${from} is logged in with. Try again, or close this window and log in with it.`)
+      )
+    })
+  }
+
+  screen({
+    body: [
+      pageTitle('Find your passkey', `From ${from}`),
+      siteNote(request.appOrigin),
+      note(`${from} is logged in with a passkey this browser has not used yet. Pick it here: a synced one, or one on your phone. You will see the request before anything is signed.`),
+      card([field('passkey', mono(shortKey(asked)))]),
+    ],
+    actions: [out, button('Find my passkey', find, 'primary')],
+    links: [cancelLink(reply, 'I don’t have it — close', { error: KEY_NOT_HERE })],
+  })
+}
+
 function replyAndClose(reply, out, result) {
   reply(result)
   out.replaceChildren(banner('ok', 'Done — back to the app'))
@@ -4573,11 +4621,6 @@ async function confirmScreen({ request, reply }) {
   // is only the one the person gave this site (`siteAutoScreen`).
   const site = isOtherSite(request.appOrigin)
 
-  if (!passkey && !device) {
-    refuseRequest(reply, { title: 'Unknown key', text: 'This key was not created here.', error: 'Unknown key' })
-    return
-  }
-
   // Reject before building: permission changes from outside are never even shown.
   try {
     assertAllowedFromApp(request.actions)
@@ -4586,6 +4629,11 @@ async function confirmScreen({ request, reply }) {
       text: error.message,
       more: [banner('danger', 'If you did not ask for this, the app is compromised.'), note(`The request came from ${from}.`)],
     })
+    return
+  }
+
+  if (!passkey && !device) {
+    keyNotHere({ request, reply }, () => confirmScreen({ request, reply }))
     return
   }
 
@@ -4874,7 +4922,7 @@ async function siteAutoScreen({ request, reply }) {
   const cancel = cancelLink(reply)
 
   if (!passkey && !device) {
-    refuseRequest(reply, { title: 'Unknown key', text: 'This key was not created here.', error: 'Unknown key' })
+    keyNotHere({ request, reply }, () => siteAutoScreen({ request, reply }))
     return
   }
   if (!ANTELOPE_NAME.test(account)) {
@@ -4963,7 +5011,7 @@ async function proveScreen({ request, reply }) {
     return
   }
   if (!passkey) {
-    refuseRequest(reply, { title: 'Unknown key', text: 'This key was not created here.', error: 'Unknown key' })
+    keyNotHere({ request, reply }, () => proveScreen({ request, reply }))
     return
   }
 
@@ -5054,7 +5102,7 @@ function renameScreen({ request, reply }) {
   const owner = String(request.owner ?? '')
 
   if (!passkey && !device) {
-    refuseRequest(reply, { title: 'Unknown key', text: 'This key was not created here.', error: 'Unknown key' })
+    keyNotHere({ request, reply }, () => renameScreen({ request, reply }))
     return
   }
   if (!owner.startsWith('PUB_K1_')) {
