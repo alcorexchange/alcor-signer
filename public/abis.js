@@ -11,7 +11,7 @@ export const PINNED_ABIS = {
     "cpu.alcor": "d32330e661921042efa7f2090430fb822bd8ace2f1c01748c0fe0d56a86f25a7"
   },
   "wax": {
-    "eosio": "d05312ad6b9b49bad2e06fca85d16758212f5e51258413ec58f2a66b933ff540",
+    "eosio": "9b65c3317d76136a5b711eecf5547c892ac5c944902d8de47c2f428a5f506e5c",
     "eosio.token": "b52fab4efd51790f231ac36b4d44b440e3fb34c8f6d7fb5929ddde69f25647e7",
     "swap.alcor": "4668b65c18d55a613a095bb3ed020e7acbc4664e5354a773ac12eda80ae42764",
     "alcordexmain": "8b43316996c04b0464e3042192dcc4c55a1dea6bef05349e10d434cb648e1c15",
