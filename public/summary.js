@@ -90,7 +90,46 @@ const LIQUID_MEMOS = new Set(['stake', 'withdraw'])
  * checked on top of this (`autoRefusal` in app.js).
  */
 export function isAlcorTrade(chain, actions) {
-  return actions.every((action) => isCpuPayerNoop(chain, action) || autoAllows(chain, action))
+  const swapsOnBook = actions.some((action) => isOwnBookSwap(chain, action))
+  return actions.every(
+    (action) => isCpuPayerNoop(chain, action) || autoAllows(chain, action) || (swapsOnBook && isOwnOpen(action))
+  )
+}
+
+// A swap through the order book whose proceeds come back to the sender: with no recipient
+// in the memo the book pays the sender. The book's orders, deposits and withdrawals go
+// through the window.
+function isOwnBookSwap(chain, action) {
+  const { from, to, memo } = action.data ?? {}
+  if (!chain.alcor.book || String(action.name) !== 'transfer' || String(to) !== chain.alcor.book) return false
+
+  const swap = parseBookSwap(String(memo ?? ''))
+  return Boolean(swap) && (swap.recipient ?? String(from)) === String(from)
+}
+
+// The signer's own balance row, on the signer's own RAM.
+function isOwnOpen(action) {
+  if (!isTokenOpen(action)) return false
+  const signers = (action.authorization ?? []).map((level) => String(level.actor))
+  return signers.length === 1 && [action.data.owner, action.data.ram_payer].every((name) => String(name) === signers[0])
+}
+
+/**
+ * Auto sign takes an `open` only for a token the book swaps of the same transaction buy:
+ * any other contract's `open` is code nobody asked to run. Needs the confirmed markets,
+ * so it is checked on the built transaction.
+ */
+export function opensOnlyBought(chain, actions, markets) {
+  const bought = actions
+    .filter((action) => isOwnBookSwap(chain, action))
+    .map((action) => boughtOn(markets.get(parseBookSwap(String(action.data.memo)).market), parseAmount(action.data.quantity, String(action.account))))
+    .filter(Boolean)
+
+  return actions
+    .filter(isTokenOpen)
+    .every((action) =>
+      bought.some((token) => token.contract === String(action.account) && `${token.precision},${token.symbol}` === String(action.data.symbol))
+    )
 }
 
 function autoAllows(chain, action) {
@@ -112,6 +151,7 @@ function autoAllows(chain, action) {
 
   if (to === chain.alcor.swap) return memo === DEPOSIT || isOwnSwap(memo, String(data.from ?? ''))
   if (chain.alcor.spot && to === chain.alcor.spot) return Boolean(parseOrder(memo))
+  if (isOwnBookSwap(chain, action)) return true
   if (chain.alcor.liquid && to === chain.alcor.liquid) return LIQUID_MEMOS.has(memo)
   return false
 }
@@ -882,6 +922,14 @@ const ORDER_FLAGS = {
 const uint = (value) => (/^\d{1,20}$/.test(String(value)) ? BigInt(value) : null)
 const tokenAmount = (token, units) => ({ units, precision: token.precision, symbol: token.symbol, contract: token.contract })
 const sameToken = (a, b) => a.contract === b.contract && a.symbol === b.symbol && a.precision === b.precision
+
+/** What a market gives for `paid`, or null when it does not trade it. */
+function boughtOn(market, paid) {
+  if (!market || !paid) return null
+  if (sameToken(market.base, paid)) return market.quote
+  return sameToken(market.quote, paid) ? market.base : null
+}
+
 const joined = (...parts) => parts.filter(Boolean).join(' · ')
 const pair = (market) => `${market.base.symbol}/${market.quote.symbol}`
 
@@ -1083,7 +1131,7 @@ function bookTransfer(chain, { from, to, amount, memo }, markets) {
   const market = markets.get(swap.market)
   if (!market) return { title, out: { amount, to }, risks: [...risks, uncheckedMarket(chain, swap.market)] }
 
-  const bought = sameToken(market.base, amount) ? market.quote : sameToken(market.quote, amount) ? market.base : null
+  const bought = boughtOn(market, amount)
   if (!bought) {
     return {
       title,

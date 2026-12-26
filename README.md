@@ -735,6 +735,7 @@ whitelist, not "any Alcor contract":
 |---|---|
 | pools (`swap.alcor`) | a transfer with memo `deposit`; a `swapexactin` or `swapexactout` swap where the recipient is the sender; `addliquid`, `subliquid`, `collect` to oneself, `withdraw`, `getreward`, `stake`, `stakelastpos`, `unstake`, `unstakepos` |
 | spot | a transfer with a price memo `<amount>@<contract>` or a market order `<minimum>@<contract>\|min`; `cancelbuy`, `cancelsell` |
+| order book (`book.alcor`) | a transfer with memo `swap#<market>#<minimum>` where the proceeds go to the sender; with it, a token's `open` for oneself on one's own RAM, only for the token that swap buys (`opensOnlyBought`) |
 | liquid staking (WAX, `alcor.liquid` in the registry) | a transfer with memo `stake` or `withdraw` |
 | system (`eosio`) | `delegatebw` to oneself without `transfer`; `undelegatebw`, `stakexpr`, `unstakexpr` to oneself; `refund`, `voterclaim` |
 
@@ -743,7 +744,8 @@ Left out on purpose: `createpool`, farms (`newincentive`, transfers with memo
 `transferpos`, `getfees`, `buyram` and `sellram` (a trade at the market price of RAM),
 staking to another account, and **OTC entirely**: there the price is the one in the
 offer, and the app picks the offer: an XSS would create an offer "junk for the whole
-balance" and fill it. The `book.alcor` order book goes through the window for now.
+balance" and fill it. Orders, deposits and withdrawals
+on the `book.alcor` order book go through the window for now.
 Everything else opens the window: not distrust of the app, but a second look at what
 goes beyond trading.
 

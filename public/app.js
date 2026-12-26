@@ -146,7 +146,7 @@ import {
   deletePermissionsActions,
   onlyKey,
 } from './sign.js'
-import { describe, isAlcorTrade, summarize } from './summary.js'
+import { describe, isAlcorTrade, opensOnlyBought, summarize } from './summary.js'
 
 const appRoot = document.getElementById('app')
 
@@ -5292,6 +5292,7 @@ function importRequest({ request, reply }) {
  */
 function autoRefusal(on, built) {
   if (!isAlcorTrade(on, built.actions)) return 'Not an Alcor trade — confirm it in the window'
+  if (!opensOnlyBought(on, built.actions, built.markets)) return 'Opens a balance this swap does not need — confirm it in the window'
   if (built.warnings.length) return built.warnings[0].text
 
   const [risk] = summarize(on, built.actions, built.markets).risks

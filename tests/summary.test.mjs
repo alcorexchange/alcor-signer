@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { CHAINS } from '../public/chain.js'
-import { summarize } from '../public/summary.js'
+import { isAlcorTrade, opensOnlyBought, summarize } from '../public/summary.js'
 
 const transfer = (contract, data) => ({
   account: contract,
@@ -272,4 +272,52 @@ test('a farm created and funded in one transaction reads as Create farm', () => 
   assert.equal(summary.title, 'Create farm')
   assert.deepEqual(summary.risks, [])
   assert.match(summary.flows.at(-1).sub, /reward for the newest farm/)
+})
+
+// ── Auto sign on the book ─────────────────────────────────────────────────
+
+const bookSwap = (memo, contract = 'xtokens') =>
+  transfer(contract, { from: 'alice', to: 'book.alcor', quantity: '5.000000 XUSDC', memo })
+const open = (account, data = {}) => ({
+  account,
+  name: 'open',
+  authorization: ME,
+  data: { owner: 'alice', symbol: '4,XPR', ram_payer: 'alice', ...data },
+})
+const auto = (...actions) => isAlcorTrade(CHAINS.xpr, actions)
+const opens = (...actions) => opensOnlyBought(CHAINS.xpr, actions, MARKETS)
+
+test('Auto sign takes a book swap back to the sender, with the open it needs', () => {
+  const amm = transfer('xtokens', { from: 'alice', to: 'swap.alcor', quantity: '1.000000 XUSDC', memo: 'swapexactin#1#alice#1.0000 XPR@eosio.token#0' })
+  assert.ok(auto(bookSwap('swap#1#26000000')))
+  assert.ok(auto(bookSwap('swap#1#26000000#alice')))
+  assert.ok(auto(amm, open('eosio.token'), bookSwap('swap#1#26000000')))
+  assert.ok(opens(amm, open('eosio.token'), bookSwap('swap#1#26000000')))
+  assert.ok(opens(amm))
+})
+
+test('Auto sign leaves everything else on the book to the window', () => {
+  assert.ok(!auto(bookSwap('swap#1#26000000#mallory')))
+  assert.ok(!auto(bookSwap('swap#1')))
+  assert.ok(!auto(bookSwap('')))
+  assert.ok(!auto(order({ side: 0, price: '1', qty: '1' })))
+  assert.ok(!auto(book('withdraw', { owner: 'alice', to: 'alice', contract: 'eosio.token', quantity: '1.0000 XPR', memo: '' })))
+  // No book in the registry of this network
+  assert.ok(!isAlcorTrade(CHAINS.vaulta, [bookSwap('swap#1#1')]))
+})
+
+test('Auto sign takes an open only for the signer and only with a book swap', () => {
+  const swap = bookSwap('swap#1#26000000')
+  assert.ok(!auto(open('eosio.token')))
+  assert.ok(!auto(open('eosio.token', { owner: 'mallory' }), swap))
+  assert.ok(!auto(open('eosio.token', { ram_payer: 'mallory' }), swap))
+  assert.ok(!auto({ ...open('eosio.token'), data: { ...open('eosio.token').data, extra: 1 } }, swap))
+})
+
+test('Auto sign takes an open only for the token the book swap buys', () => {
+  const swap = bookSwap('swap#1#26000000')
+  assert.ok(!opens(open('fake.token'), swap))
+  assert.ok(!opens(open('eosio.token', { symbol: '8,XPR' }), swap))
+  assert.ok(!opens(open('xtokens', { symbol: '6,XUSDC' }), swap))
+  assert.ok(!opensOnlyBought(CHAINS.xpr, [open('eosio.token'), swap], new Map()))
 })
