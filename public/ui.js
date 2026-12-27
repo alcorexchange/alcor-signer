@@ -490,12 +490,19 @@ export function button(text, onclick, variant = '') {
 const ARM_MS = 400
 
 let focusedAt = performance.now()
+let visibleAt = focusedAt
 addEventListener('focus', () => (focusedAt = performance.now()))
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) focusedAt = performance.now()
+  if (!document.hidden) focusedAt = visibleAt = performance.now()
 })
 
 const settled = (since) => document.hasFocus() && performance.now() - Math.max(since, focusedAt) >= ARM_MS
+
+// Phones and tablets: a new tab may get focus only from the first tap, so the focus rule
+// would drop that tap. A finger lands on what is on screen: time from visible, not from focus.
+const touchOnly = () => matchMedia('(hover: none) and (pointer: coarse)').matches
+const touchSettled = (touchedAt, since) =>
+  touchOnly() && !document.hidden && touchedAt - Math.max(since, visibleAt) >= ARM_MS
 
 const readyAt = new WeakMap()
 
@@ -507,10 +514,23 @@ const readyAt = new WeakMap()
  * window took focus would sign what the user never saw.
  */
 export function signButton(text, onclick, busy = null) {
+  const again = el('p', { className: 'note', role: 'status', textContent: 'Press again to continue' })
+  let touchedAt = -Infinity
   const node = el('button', {
     type: 'button',
     className: 'primary sign',
-    onclick: (event) => settled(readyAt.get(node) ?? Infinity) && onclick?.(event),
+    onpointerdown: (event) => (touchedAt = event.pointerType === 'touch' ? performance.now() : -Infinity),
+    onclick: (event) => {
+      const since = readyAt.get(node) ?? Infinity
+      const accepted = settled(since) || touchSettled(touchedAt, since)
+      touchedAt = -Infinity
+      if (!accepted) {
+        node.before(again)
+        return
+      }
+      again.remove()
+      onclick?.(event)
+    },
   })
   node.dataset.label = text
   setBusy(node, busy)

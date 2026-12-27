@@ -1037,7 +1037,9 @@ code.
   the text. The same font as the phrase, a calmer colour than the sign button's green.
 - **The sign button and a dialog's confirm take a click only 400 ms** after the window
   got focus and the button became active (`ARM_MS` in `ui.js`): a click meant for
-  another window does not sign. Focus in a dialog is on the safe answer.
+  another window does not sign. Focus in a dialog is on the safe answer. On a touch-only
+  device the sign button counts from the tab becoming visible instead of focused: a new
+  mobile tab may get focus only from the first tap. A dropped click says "Press again".
 - **The logo leads home, and home wipes secrets** (`forgetOnHome`): the root, the words
   shown, a pasted private key. Each screen has its own "Back", but the logo bypasses it.
 - **The 24 words are deterministic.** The same passkey always gives the same words. For

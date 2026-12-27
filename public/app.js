@@ -4865,14 +4865,18 @@ async function confirmScreen({ request, reply }) {
         ? autoRefusal(chain, built)
         : 'Auto sign is off'
 
+  const risks = [...built.warnings, ...summary.risks]
+  // A reason already shown as a banner is not repeated.
+  const autoWhy = risks.some((risk) => risk.text === autoStop) ? '' : `: ${autoStop?.replace(/\.$/, '')}`
+
   screen({
     body: [
       pageTitle(summary.heading ? [`${summary.heading.lead} `, accountTag(summary.heading.account)] : summary.title, `From ${from}`),
       siteNote(request.appOrigin),
       // The site has Auto sign and this one still asks: say why, so the window is no surprise.
-      grant && autoStop ? note(`Auto sign for ${from} did not sign this: ${autoStop.replace(/\.$/, '')}.`) : null,
+      grant && autoStop ? note(`Auto sign for ${from} did not sign this${autoWhy}.`) : null,
       // Risks first: a long list of amounts must not push them under the fold.
-      ...[...built.warnings, ...summary.risks].map((risk) => banner(risk.kind, risk.text)),
+      ...risks.map((risk) => banner(risk.kind, risk.text)),
       summary.flows.length
         ? section('what happens', [card(summary.flows.map(flow))])
         : null,
