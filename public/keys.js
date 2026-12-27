@@ -6,6 +6,10 @@ export const loadPasskeys = () => JSON.parse(localStorage.getItem(PASSKEYS) ?? '
 
 export const findPasskey = (publicKey) => loadPasskeys().find((k) => k.publicKey === publicKey)
 
+/** The first of `publicKeys` (from the app, so anything) that is a passkey of this browser, or null. */
+export const heldPasskey = (publicKeys) =>
+  (Array.isArray(publicKeys) && loadPasskeys().find((k) => publicKeys.includes(k.publicKey))?.publicKey) || null
+
 // The OS shows this name in every passkey prompt, so it must tell keys apart: a counter
 // of this browser's cache repeats across browsers and after a cleared cache.
 const creationName = () =>

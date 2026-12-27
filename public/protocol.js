@@ -112,18 +112,22 @@ export const isEmbedded = () => window.parent !== window
 
 /**
  * Iframe mode: request and response, nothing on screen. Talks only to a parent from
- * ALLOWED_APP_ORIGINS, and only two kinds:
+ * ALLOWED_APP_ORIGINS, and only three kinds:
  *
  * - `vault:auto` — a signature the user allowed without a window. `sign` decides,
  *   not the app, and calls `accept()` before the network so the app knows to wait
  *   instead of opening the window (see popup.ts).
  * - `vault:level` — the account's mode for the app's chip. Read-only: a "change mode"
  *   command must not exist here, XSS could send it.
+ * - `vault:holds` — which of the public keys the app names is a passkey of this browser, so
+ *   it can switch an account to it without a window. Only a key it already named comes
+ *   back, never the list; signing with it still goes through the window.
  *
  * @param {{ sign: (request: object, accept: () => void) => Promise<object>,
- *   level: (request: object) => Promise<string | null> }} handlers
+ *   level: (request: object) => Promise<string | null>,
+ *   holds: (publicKeys: unknown) => string | null }} handlers
  */
-export function serveEmbedded({ sign, level }) {
+export function serveEmbedded({ sign, level, holds }) {
   window.addEventListener('message', async (event) => {
     if (event.source !== window.parent || !ALLOWED_APP_ORIGINS.includes(event.origin)) return
     const { type, reqId } = event.data ?? {}
@@ -131,6 +135,10 @@ export function serveEmbedded({ sign, level }) {
 
     if (type === 'vault:level') {
       answer({ type: 'vault:level', level: await level(event.data).catch(() => null) })
+      return
+    }
+    if (type === 'vault:holds') {
+      answer({ type: 'vault:holds', publicKey: holds(event.data.publicKeys) })
       return
     }
     if (type !== 'vault:auto') return

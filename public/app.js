@@ -66,6 +66,7 @@ import { accountId, cachedAccounts, cachedValue, rememberAccounts, rememberValue
 import { SITE_ORIGIN, WINDOW_ORIGINS, awaitRequest, isEmbedded, serveEmbedded, siteRefusal } from './protocol.js'
 import {
   findPasskey,
+  heldPasskey,
   forgetMove,
   forgetPasskey,
   loadPasskeys,
@@ -5396,7 +5397,7 @@ await Promise.race([
 ])
 
 if (isEmbedded()) {
-  serveEmbedded({ sign: autoSign, level: embeddedLevel })
+  serveEmbedded({ sign: autoSign, level: embeddedLevel, holds: heldPasskey })
 } else if (!pending) {
   await homeScreen()
 } else {

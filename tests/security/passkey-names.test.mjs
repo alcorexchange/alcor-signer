@@ -2,7 +2,7 @@
 // kept beside it: that one is how a row is matched to the prompt.
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadPasskeys, passkeyLabel, passkeyNameError, rememberPasskey, savePasskeys, setPasskeyName, systemNameOf } from '../../public/keys.js'
+import { heldPasskey, loadPasskeys, passkeyLabel, passkeyNameError, rememberPasskey, savePasskeys, setPasskeyName, systemNameOf } from '../../public/keys.js'
 
 const store = new Map()
 globalThis.localStorage = {
@@ -58,4 +58,11 @@ test('found again: keeps both names, and a fingerprint is never stored as a name
   rememberPasskey({ publicKey: B, credentialId: 'y', prf: true })
   assert.equal(loadPasskeys()[1].name, undefined)
   assert.equal(passkeyLabel(loadPasskeys()[1]), 'Passkey …2222bb')
+})
+
+test('held: only a key the app named, never one it did not, and nothing for a broken request', () => {
+  savePasskeys([{ publicKey: A }])
+  assert.equal(heldPasskey([B, A]), A)
+  assert.equal(heldPasskey([B]), null)
+  for (const broken of [undefined, null, [], {}, A, [null], [{ publicKey: A }]]) assert.equal(heldPasskey(broken), null)
 })

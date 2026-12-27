@@ -785,6 +785,11 @@ the window (`kind: 'settings'`). If the iframe's storage has no passkey at all, 
 stays silent: the browser gave it a foreign site's empty storage, and any answer would
 be "passkey".
 
+And `vault:holds`: which of the public keys the app names is a passkey of this browser.
+An account already linked, signed in with its old wallet, then switches to the Signer
+with no window; an account key made on another device is not here, and the app opens the
+window. Only a key the app named comes back, never the list, and nothing is signed.
+
 The iframe works only when the app and the vault are one site (`alcor.exchange` and
 `sign.alcor.exchange`). Across different sites the browser gives the iframe separate
 storage, there is no key in it, and the window remains: so it is in dev (`[::1]:3000`
