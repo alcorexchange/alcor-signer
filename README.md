@@ -988,6 +988,9 @@ code.
   (`chain.alcor`, `chain.bridge`), not by the look of the memo: an Alcor memo to a
   foreign address is a red banner, not "a swap". Zero in place of the requested amount
   means "any price" in both, and both must be caught.
+- **A site's own action is unknown until it has a decoder**, and an unknown action is a risk, so the
+  site's Auto sign stops on it (`siteAutoRefusal`). Leyfall (`chain.games`) has one for the player's own
+  steps: exact fields, one signer; the rest of its contract still warns.
 - **The order book counts in the market's lots.** In `placeorder` and `buyquote` the
   amount is a number of lots, the price is quote units per lot; only the market row
   (`lot_size`, base, quote) turns them into tokens. It and both tokens are read from the

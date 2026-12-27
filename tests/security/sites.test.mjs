@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { contentSecurityPolicy } from '../../headers.mjs'
-import { ENVIRONMENTS } from '../../public/chain.js'
+import { CHAINS, ENVIRONMENTS } from '../../public/chain.js'
 import { SITE_PROTOCOL, siteOriginFrom, siteRefusal } from '../../public/protocol.js'
+import { summarize } from '../../public/summary.js'
 
 // sites.js keeps its records in localStorage: a plain one, as the browser's.
 const store = new Map()
@@ -163,4 +164,15 @@ test('site auto: signs at once only the granted contracts, for the granted accou
   assert.match(refusal({ signers: [{ actor: 'someone.al', permission: 'active' }] }), /one account/)
   assert.equal(refusal({ warnings: [{ text: 'ABI changed' }] }), 'ABI changed')
   assert.equal(refusal({ risks: [{ text: 'No minimum' }] }), 'No minimum')
+})
+
+test('site auto: a game action the summary reads signs at once, one it cannot read asks', () => {
+  const now = Date.UTC(2026, 11, 17)
+  const grant = { ...scope, contracts: ['leyfallgame1'], since: now, until: now + 1000 }
+  const refusal = (name, data) => {
+    const actions = [{ account: 'leyfallgame1', name, authorization: signers, data }]
+    return siteAutoRefusal({ grant, now, signers, actions, warnings: [], risks: summarize(CHAINS.wax, actions).risks })
+  }
+  assert.equal(refusal('login', { account: 'player.al', nonce: '1' }), null)
+  assert.match(refusal('bridgeout', { account: 'player.al' }), /does not recognise/)
 })

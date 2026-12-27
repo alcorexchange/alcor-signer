@@ -169,6 +169,7 @@ const DECODERS = [
   { match: (chain, a) => Boolean(chain.bridge) && a.account === BRIDGE.route && a.name === 'cancel', decode: routeCancel },
   { match: (chain, a) => a.name === 'transfer', decode: transfer },
   { match: (chain, a) => isTokenOpen(a), decode: tokenOpen },
+  { match: (chain, a) => isLeyfallAction(chain, a), decode: leyfallAction },
 ]
 
 function decode(chain, action, markets) {
@@ -705,6 +706,46 @@ function tokenOpen(chain, action) {
     rows: [{ dir: 'in', label: `Balance for ${owner}`, amount: name, sub: [issuer, paid].filter(Boolean).join(' · ') }],
     risks: [],
   }
+}
+
+// ── leyfall.com, a tactics game ──────────────────────────────────────────
+//
+// The player's own steps in the game. None of them takes a token or an NFT from the player:
+// boosters are paid with coins that exist only inside the game contract. Not here, so still
+// read as unknown: everything else the contract has (transfers, bridge, claims, admin).
+const LEYFALL_ACTIONS = {
+  login: { fields: ['account', 'nonce'], say: () => ({ title: 'Sign in to Leyfall' }) },
+  join: {
+    fields: ['account', 'starter', 'expires', 'pass'],
+    say: () => ({
+      title: 'Join Leyfall',
+      rows: [{ dir: 'in', label: 'You receive', amount: '4 starter figures', sub: 'NFTs · the starter faction can’t be changed later' }],
+    }),
+  },
+  buypack: {
+    fields: ['account', 'packType', 'count'],
+    say: ({ data }) => ({
+      title: 'Buy Leyfall boosters',
+      rows: [{ dir: 'in', label: 'You receive', amount: `${data.count} unopened`, sub: 'Paid with coins earned in the game, not tokens' }],
+    }),
+  },
+  openpack: { fields: ['account', 'packType', 'signingValue'], say: () => ({ title: 'Open a Leyfall booster' }) },
+}
+
+// Exactly the known fields, for the one account that signs. Another shape means the contract
+// changed since this was written, and reads as unknown again.
+function isLeyfallAction(chain, action) {
+  const contract = chain.games?.leyfall
+  if (!contract || String(action.account) !== contract || !Object.hasOwn(LEYFALL_ACTIONS, String(action.name))) return false
+
+  const { fields } = LEYFALL_ACTIONS[String(action.name)]
+  const given = Object.keys(action.data ?? {})
+  const signers = (action.authorization ?? []).map((level) => String(level.actor))
+  return given.length === fields.length && fields.every((field) => given.includes(field)) && signers.length === 1 && signers[0] === String(action.data.account)
+}
+
+function leyfallAction(chain, action) {
+  return { ...LEYFALL_ACTIONS[String(action.name)].say(action), risks: [] }
 }
 
 function unknown(action) {

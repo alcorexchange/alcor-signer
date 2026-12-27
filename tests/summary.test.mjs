@@ -273,3 +273,41 @@ test('a farm created and funded in one transaction reads as Create farm', () => 
   assert.deepEqual(summary.risks, [])
   assert.match(summary.flows.at(-1).sub, /reward for the newest farm/)
 })
+
+const GAME_ACTIONS = {
+  login: { account: 'player.al', nonce: '1' },
+  join: { account: 'player.al', starter: 1, expires: 1, pass: 'SIG_K1_x' },
+  buypack: { account: 'player.al', packType: 0, count: 3 },
+  openpack: { account: 'player.al', packType: 0, signingValue: '1' },
+}
+const gameAction = (account, name, data = GAME_ACTIONS[name], actor = 'player.al') => ({
+  account,
+  name,
+  authorization: [{ actor, permission: 'active' }],
+  data,
+})
+
+test('Leyfall: the player’s own steps read in words, on its contract of each network', () => {
+  for (const [chain, contract] of [[CHAINS.xpr, 'leyfallgame'], [CHAINS.wax, 'leyfallgame1']]) {
+    for (const name of Object.keys(GAME_ACTIONS)) {
+      const summary = summarize(chain, [gameAction(contract, name)])
+      assert.deepEqual(summary.risks, [], name)
+      assert.match(summary.title, /Leyfall/, name)
+    }
+  }
+  assert.equal(summarize(CHAINS.xpr, [gameAction('leyfallgame', 'buypack')]).flows[0].amount, '3 unopened')
+})
+
+test('Leyfall: anything else still warns', () => {
+  const warns = (chain, action, why) => assert.match(summarize(chain, [action]).risks[0]?.text ?? '', /does not recognise/, why)
+  const { login } = GAME_ACTIONS
+
+  warns(CHAINS.wax, gameAction('leyfallgame', 'login'), 'the contract of another network')
+  warns(CHAINS.telos, gameAction('leyfallgame', 'login'), 'a network the game is not on')
+  warns(CHAINS.xpr, gameAction('leyfallgam3', 'login'), 'a name that looks like it')
+  warns(CHAINS.xpr, gameAction('leyfallgame', 'withdrawxpr', { to: 'player.al' }), 'another action')
+  warns(CHAINS.xpr, gameAction('leyfallgame', 'constructor', {}), 'an inherited name')
+  warns(CHAINS.xpr, gameAction('leyfallgame', 'login', { ...login, to: 'x' }), 'a field more')
+  warns(CHAINS.xpr, gameAction('leyfallgame', 'login', { account: 'player.al' }), 'a field less')
+  warns(CHAINS.xpr, gameAction('leyfallgame', 'login', login, 'someone.al'), 'for an account that does not sign')
+})

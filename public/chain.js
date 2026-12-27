@@ -4,7 +4,7 @@
 // `family` is how signing works. Within `antelope` one passkey serves every network:
 // the rpId is checked against the origin, not the chain.
 
-/** @typedef {{ id: string, family: string, signup?: boolean, name: string, chainId: string, rpcs: string[], explorer: string, logo: string, permission: string, systemToken: { symbol: string, contract: string }, alcor: { swap: string, spot?: string, liquid?: string, book?: string }, bridge?: { contract?: string, lightClients?: Record<string, string>, gateways?: Record<string, string>, vault?: string, domain?: string }, slip44: number }} Chain */
+/** @typedef {{ id: string, family: string, signup?: boolean, name: string, chainId: string, rpcs: string[], explorer: string, logo: string, permission: string, systemToken: { symbol: string, contract: string }, alcor: { swap: string, spot?: string, liquid?: string, book?: string }, bridge?: { contract?: string, lightClients?: Record<string, string>, gateways?: Record<string, string>, vault?: string, domain?: string }, games?: { leyfall?: string }, slip44: number }} Chain */
 
 /** @type {Record<string, Chain>} */
 export const CHAINS = {
@@ -77,6 +77,7 @@ export const CHAINS = {
     // is this network in the bridge's memos.
     bridge: { vault: 'bridge.alcor', domain: '1181148696416462999' },
     signup: true,
+    games: { leyfall: 'leyfallgame1' },
     // NEVER change it — see Telos.
     slip44: 14,
   },
@@ -99,6 +100,8 @@ export const CHAINS = {
     systemToken: { symbol: 'XPR', contract: 'eosio.token' },
     alcor: { swap: 'swap.alcor', spot: 'alcor', book: 'book.alcor' },
     bridge: { vault: 'bridge.alcor', domain: '4057084141687023600' },
+    // Decides which game contract summary.js reads, as `alcor` does for trades.
+    games: { leyfall: 'leyfallgame' },
     // XPR has no SLIP-44 index; 194 (EOS) is the fallback, and it stays even if one appears.
     slip44: 194,
   },
