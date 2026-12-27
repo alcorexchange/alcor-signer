@@ -90,15 +90,14 @@ const LIQUID_MEMOS = new Set(['stake', 'withdraw'])
  * checked on top of this (`autoRefusal` in app.js).
  */
 export function isAlcorTrade(chain, actions) {
-  const swapsOnBook = actions.some((action) => isOwnBookSwap(chain, action))
+  const bookPays = actions.some((action) => isOwnBookSwap(chain, action) || isOwnBookWithdraw(chain, action))
   return actions.every(
-    (action) => isCpuPayerNoop(chain, action) || autoAllows(chain, action) || (swapsOnBook && isOwnOpen(action))
+    (action) => isCpuPayerNoop(chain, action) || autoAllows(chain, action) || (bookPays && isOwnOpen(action))
   )
 }
 
 // A swap through the order book whose proceeds come back to the sender: with no recipient
-// in the memo the book pays the sender. The book's orders, deposits and withdrawals go
-// through the window.
+// in the memo the book pays the sender.
 function isOwnBookSwap(chain, action) {
   const { from, to, memo } = action.data ?? {}
   if (!chain.alcor.book || String(action.name) !== 'transfer' || String(to) !== chain.alcor.book) return false
@@ -106,6 +105,23 @@ function isOwnBookSwap(chain, action) {
   const swap = parseBookSwap(String(memo ?? ''))
   return Boolean(swap) && (swap.recipient ?? String(from)) === String(from)
 }
+
+// Any memo but `swap#…` credits the sender's balance in the book.
+function isBookDeposit(chain, action) {
+  const { to, memo } = action.data ?? {}
+  if (!chain.alcor.book || String(action.name) !== 'transfer' || String(to) !== chain.alcor.book) return false
+  return !String(memo ?? '').startsWith(BOOK_SWAP)
+}
+
+function isOwnBookWithdraw(chain, action) {
+  if (!chain.alcor.book || String(action.account) !== chain.alcor.book || String(action.name) !== 'withdraw') return false
+  const { owner, to } = action.data ?? {}
+  return Boolean(owner) && String(to) === String(owner)
+}
+
+// Orders and cancels on the signer's own book balance: the contract takes them from the
+// owner alone. Not here: `newmarket` (a listing fee) and anything the summary cannot read.
+const AUTO_BOOK_ACTIONS = new Set(['placeorder', 'buyquote', 'cancel', 'canceltrig', 'reduceorder', 'cancelall'])
 
 // The signer's own balance row, on the signer's own RAM.
 function isOwnOpen(action) {
@@ -115,20 +131,23 @@ function isOwnOpen(action) {
 }
 
 /**
- * Auto sign takes an `open` only for a token the book swaps of the same transaction buy:
- * any other contract's `open` is code nobody asked to run. Needs the confirmed markets,
- * so it is checked on the built transaction.
+ * Auto sign takes an `open` only for a token the book pays out in the same transaction,
+ * bought by a swap or withdrawn: any other contract's `open` is code nobody asked to run.
+ * Needs the confirmed markets, so it is checked on the built transaction.
  */
-export function opensOnlyBought(chain, actions, markets) {
+export function opensOnlyReceived(chain, actions, markets) {
   const bought = actions
     .filter((action) => isOwnBookSwap(chain, action))
     .map((action) => boughtOn(markets.get(parseBookSwap(String(action.data.memo)).market), parseAmount(action.data.quantity, String(action.account))))
-    .filter(Boolean)
+  const withdrawn = actions
+    .filter((action) => isOwnBookWithdraw(chain, action))
+    .map((action) => parseAmount(action.data.quantity, String(action.data.contract)))
+  const received = [...bought, ...withdrawn].filter(Boolean)
 
   return actions
     .filter(isTokenOpen)
     .every((action) =>
-      bought.some((token) => token.contract === String(action.account) && `${token.precision},${token.symbol}` === String(action.data.symbol))
+      received.some((token) => token.contract === String(action.account) && `${token.precision},${token.symbol}` === String(action.data.symbol))
     )
 }
 
@@ -143,6 +162,7 @@ function autoAllows(chain, action) {
       // Fees to someone else are a gift, not a trade.
       return AUTO_POOL_ACTIONS.has(name) && (name !== 'collect' || String(data.recipient) === String(data.owner))
     }
+    if (chain.alcor.book && contract === chain.alcor.book) return AUTO_BOOK_ACTIONS.has(name) || isOwnBookWithdraw(chain, action)
     return Boolean(chain.alcor.spot) && contract === chain.alcor.spot && SPOT_CANCELS.has(name)
   }
 
@@ -151,7 +171,7 @@ function autoAllows(chain, action) {
 
   if (to === chain.alcor.swap) return memo === DEPOSIT || isOwnSwap(memo, String(data.from ?? ''))
   if (chain.alcor.spot && to === chain.alcor.spot) return Boolean(parseOrder(memo))
-  if (isOwnBookSwap(chain, action)) return true
+  if (isOwnBookSwap(chain, action) || isBookDeposit(chain, action)) return true
   if (chain.alcor.liquid && to === chain.alcor.liquid) return LIQUID_MEMOS.has(memo)
   return false
 }

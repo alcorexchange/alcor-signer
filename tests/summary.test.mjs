@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { CHAINS } from '../public/chain.js'
-import { isAlcorTrade, opensOnlyBought, summarize } from '../public/summary.js'
+import { isAlcorTrade, opensOnlyReceived, summarize } from '../public/summary.js'
 
 const transfer = (contract, data) => ({
   account: contract,
@@ -284,8 +284,10 @@ const open = (account, data = {}) => ({
   authorization: ME,
   data: { owner: 'alice', symbol: '4,XPR', ram_payer: 'alice', ...data },
 })
+const withdraw = (data = {}) =>
+  book('withdraw', { owner: 'alice', to: 'alice', contract: 'eosio.token', quantity: '1.0000 XPR', memo: '', ...data })
 const auto = (...actions) => isAlcorTrade(CHAINS.xpr, actions)
-const opens = (...actions) => opensOnlyBought(CHAINS.xpr, actions, MARKETS)
+const opens = (...actions) => opensOnlyReceived(CHAINS.xpr, actions, MARKETS)
 
 test('Auto sign takes a book swap back to the sender, with the open it needs', () => {
   const amm = transfer('xtokens', { from: 'alice', to: 'swap.alcor', quantity: '1.000000 XUSDC', memo: 'swapexactin#1#alice#1.0000 XPR@eosio.token#0' })
@@ -299,9 +301,12 @@ test('Auto sign takes a book swap back to the sender, with the open it needs', (
 test('Auto sign leaves everything else on the book to the window', () => {
   assert.ok(!auto(bookSwap('swap#1#26000000#mallory')))
   assert.ok(!auto(bookSwap('swap#1')))
-  assert.ok(!auto(bookSwap('')))
-  assert.ok(!auto(order({ side: 0, price: '1', qty: '1' })))
-  assert.ok(!auto(book('withdraw', { owner: 'alice', to: 'alice', contract: 'eosio.token', quantity: '1.0000 XPR', memo: '' })))
+  assert.ok(!auto(bookSwap('swap#')))
+  assert.ok(!auto(withdraw({ to: 'mallory' })))
+  for (const name of ['newmarket', 'placetrigger', 'placeoco', 'constructor']) assert.ok(!auto(book(name, { owner: 'alice' })), name)
+  assert.ok(!auto({ ...order({ side: 0, price: '1', qty: '1' }), account: 'fake.alcor' }))
+  assert.ok(!isAlcorTrade(CHAINS.vaulta, [order({ side: 0, price: '1', qty: '1' })]))
+  assert.ok(!isAlcorTrade(CHAINS.vaulta, [bookSwap('')]))
   // No book in the registry of this network
   assert.ok(!isAlcorTrade(CHAINS.vaulta, [bookSwap('swap#1#1')]))
 })
@@ -319,5 +324,29 @@ test('Auto sign takes an open only for the token the book swap buys', () => {
   assert.ok(!opens(open('fake.token'), swap))
   assert.ok(!opens(open('eosio.token', { symbol: '8,XPR' }), swap))
   assert.ok(!opens(open('xtokens', { symbol: '6,XUSDC' }), swap))
-  assert.ok(!opensOnlyBought(CHAINS.xpr, [open('eosio.token'), swap], new Map()))
+  assert.ok(!opensOnlyReceived(CHAINS.xpr, [open('eosio.token'), swap], new Map()))
+})
+
+test('Auto sign takes an order with the deposit and withdrawal that fund it', () => {
+  const actions = [bookSwap(''), open('eosio.token'), withdraw(), order({ side: 0, price: '188356', qty: '157' })]
+  assert.ok(auto(...actions))
+  assert.ok(opens(...actions))
+  assert.deepEqual(summarize(CHAINS.xpr, actions, MARKETS).risks, [])
+  // The market was not confirmed: the summary's risk opens the window
+  assert.equal(summarize(CHAINS.xpr, actions).risks.length, 1)
+})
+
+test('Auto sign takes cancels on the book', () => {
+  assert.ok(auto(book('cancel', { order_id: '7' }), open('eosio.token'), withdraw()))
+  assert.ok(auto(book('canceltrig', { trigger_id: '7' })))
+  assert.ok(auto(book('reduceorder', { order_id: '7', qty_rem: '1' })))
+  assert.ok(auto(book('cancelall', { owner: 'alice', market_id: '1', limit: 100 })))
+})
+
+test('Auto sign takes an open only for the token withdrawn', () => {
+  assert.ok(opens(open('eosio.token'), withdraw()))
+  assert.ok(!opens(open('fake.token'), withdraw()))
+  assert.ok(!opens(open('eosio.token', { symbol: '8,XPR' }), withdraw()))
+  assert.ok(!opens(open('eosio.token'), withdraw({ to: 'mallory' })))
+  assert.ok(!auto(open('eosio.token'), order({ side: 0, price: '1', qty: '1' })))
 })
