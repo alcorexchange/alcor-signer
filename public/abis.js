@@ -13,7 +13,7 @@ export const PINNED_ABIS = {
   "wax": {
     "eosio": "9b65c3317d76136a5b711eecf5547c892ac5c944902d8de47c2f428a5f506e5c",
     "eosio.token": "b52fab4efd51790f231ac36b4d44b440e3fb34c8f6d7fb5929ddde69f25647e7",
-    "swap.alcor": "4668b65c18d55a613a095bb3ed020e7acbc4664e5354a773ac12eda80ae42764",
+    "swap.alcor": "32e64036ac0f049abba0e909e580f38b722e2fa905f6bf9d4d7efff7c98135cb",
     "alcordexmain": "8b43316996c04b0464e3042192dcc4c55a1dea6bef05349e10d434cb648e1c15",
     "liquid.alcor": "4742294631d51bd40586de1d88bca778c829a711c558e76415bdda22802a7bb2",
     "book.alcor": "c423f48db5964d6bef8f818f460d2ad11f409ecc0600cb801fcb5073912f767f"
@@ -21,7 +21,7 @@ export const PINNED_ABIS = {
   "xpr": {
     "eosio": "cb762c58e4823e73a9d677721929305657e1134f0d34a2f318f7c9ca638eaba8",
     "eosio.token": "bf13acab1b4bc2676ef6f0afcf1765ab5db3ffa1ac18453a628e1e65fe26e045",
-    "swap.alcor": "4668b65c18d55a613a095bb3ed020e7acbc4664e5354a773ac12eda80ae42764",
+    "swap.alcor": "32e64036ac0f049abba0e909e580f38b722e2fa905f6bf9d4d7efff7c98135cb",
     "alcor": "08432e55770e59a24e1ca73b1d2a8ed5aa51151e6e6e7f45b768ca2dfe68bece",
     "book.alcor": "c423f48db5964d6bef8f818f460d2ad11f409ecc0600cb801fcb5073912f767f"
   },
