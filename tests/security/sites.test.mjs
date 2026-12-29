@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { contentSecurityPolicy } from '../../headers.mjs'
-import { ENVIRONMENTS } from '../../public/chain.js'
+import { CHAINS, ENVIRONMENTS } from '../../public/chain.js'
 import { SITE_PROTOCOL, siteOriginFrom, siteRefusal } from '../../public/protocol.js'
+import { summarize } from '../../public/summary.js'
 
 // sites.js keeps its records in localStorage: a plain one, as the browser's.
 const store = new Map()
@@ -92,10 +93,10 @@ test('site auto: only names that can be contracts, not system ones, not the acco
   for (const name of ['Game', 'game.contract.toolong', '', 7, null, 'game!']) {
     assert.match(autoContractsRefusal([name], 'player.al'), /cannot exist/, String(name))
   }
-  for (const name of ['eosio', 'eosio.token', 'eosio.msig']) {
+  for (const name of ['eosio', 'eosio.token', 'eosio.msig', 'core.vaulta']) {
     assert.match(autoContractsRefusal([name], 'player.al'), /system contract/, name)
   }
-  for (const name of ['atomicassets', 'atomicmarket', 'simpleassets', 'swap.alcor', 'book.alcor', 'alcordexmain', 'alcor', 'liquid.alcor']) {
+  for (const name of ['atomicassets', 'atomicmarket', 'simpleassets', 'swap.alcor', 'book.alcor', 'alcordexmain', 'alcor', 'liquid.alcor', 'lending.loan', 'dapp.fusion', 'lend.defi']) {
     assert.match(autoContractsRefusal([name], 'player.al'), /many people/, name)
   }
   assert.equal(autoContractsRefusal(['alcorgame', 'game.contract'], 'player.al'), null)
@@ -163,4 +164,23 @@ test('site auto: signs at once only the granted contracts, for the granted accou
   assert.match(refusal({ signers: [{ actor: 'someone.al', permission: 'active' }] }), /one account/)
   assert.equal(refusal({ warnings: [{ text: 'ABI changed' }] }), 'ABI changed')
   assert.equal(refusal({ risks: [{ text: 'No minimum' }] }), 'No minimum')
+})
+
+test('site auto: an action the summary cannot read signs on a granted contract, any other risk still asks', () => {
+  const now = Date.UTC(2026, 11, 17)
+  const grant = { ...scope, contracts: ['game.contract', 'lend.defi'], since: now, until: now + 1000 }
+  const action = (account, name, data = {}) => ({ account, name, authorization: signers, data })
+  const refusal = (actions, over) =>
+    siteAutoRefusal({ grant, now, signers, actions, warnings: [], risks: summarize(CHAINS.wax, actions).risks, ...over })
+
+  const login = action('game.contract', 'login', { account: 'player.al', nonce: '1' })
+  const { risks } = summarize(CHAINS.wax, [login])
+  assert.match(risks[0].text, /does not recognise/, 'the window still warns')
+
+  assert.equal(refusal([login]), null)
+  assert.equal(refusal([login], { risks: [...risks, { kind: 'danger', text: 'No minimum' }] }), 'No minimum')
+  assert.equal(refusal([login], { warnings: [{ text: 'ABI changed' }] }), 'ABI changed')
+  assert.match(refusal([login, action('other.game', 'login')]), /not a contract/)
+  assert.match(refusal([login, action('game.contract', 'transfer')]), /Transfers/)
+  assert.match(refusal([action('lend.defi', 'withdraw')]), /not a contract/, 'a stored grant on a shared contract')
 })

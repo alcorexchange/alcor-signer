@@ -334,12 +334,14 @@ There is no list: any https origin gets the window (`isOtherSite` in `chain.js`)
   confirmation. `prove` is safe for a site: its origin is part of the signed text, so the
   signature is no good for Alcor.
 - **Auto sign is the person's grant to the site** (`auto`, `siteAutoScreen`): the contracts
-  the site names (at most 10, no `eosio*`, none that holds many people's assets — NFT standards and
-  markets, Alcor's own, `isSharedContract` — not the account itself), for 1 day, 7 days or
+  the site names (at most 10, no `eosio*` or `core.vaulta`, none that holds many people's assets — NFT
+  standards and markets, lending, staking, exchanges, Alcor's own, `isSharedContract` — not the account itself), for 1 day, 7 days or
   until turned off. It signs with the account's fast sign key, which the passkey adds first
   where there is none. The window still opens for each transaction and signs at once only
   what `siteAutoRefusal` lets through, from the built transaction: one signer, the granted
   account; every action on a granted contract; no `transfer`; no ABI warning and no risk.
+  An action without a decoder is not a reason to stop there (`unknownAction`): the grant is for the
+  contract, not for a list of actions. In the window it still has its banner.
   Anything else stays on screen with a note why. Grants live in `sites.js` (localStorage,
   public data only); Connected sites on the home screen turns them off.
 - **Protocol version.** The plugin lives on npm apart from the Signer's deploys and

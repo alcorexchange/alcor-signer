@@ -13,7 +13,7 @@ import { Bytes, Checksum256 } from './vendor/wharfkit.js'
 
 /**
  * @typedef {{ units: bigint, precision: number, symbol: string, contract: string }} Amount
- * @typedef {{ kind: 'danger' | 'warn', text: string }} Risk
+ * @typedef {{ kind: 'danger' | 'warn', text: string, unknownAction?: true }} Risk
  * @typedef {{
  *   title: string,
  *   key?: string,
@@ -27,6 +27,7 @@ import { Bytes, Checksum256 } from './vendor/wharfkit.js'
  *   risks: Risk[],
  * }} Leg
  *
+ * `unknownAction`: no decoder reads the action. A site's Auto sign may pass it (`siteAutoRefusal`).
  * `key`: equal for the legs of one swap, which merge into one row.
  * `side`: a step of another action (a farm's fee or reward); it names the transaction only alone.
  * `deposit`, `liquidity`: a deposit `addliquid` spends folds into its row.
@@ -770,7 +771,7 @@ function tokenOpen(chain, action) {
 function unknown(action) {
   return {
     title: `${action.account} · ${action.name}`,
-    risks: [{ kind: 'warn', text: `Alcor does not recognise ${action.account}::${action.name}. Read every field below.` }],
+    risks: [{ kind: 'warn', text: `Alcor does not recognise ${action.account}::${action.name}. Read every field below.`, unknownAction: true }],
   }
 }
 

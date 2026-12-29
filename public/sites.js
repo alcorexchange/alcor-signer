@@ -18,11 +18,12 @@ export const AUTO_TERMS = [
 export const AUTO_CONTRACTS_MAX = 10
 
 // System contracts move resources, votes and permissions: never a site's to sign without a window.
-export const isSystemContract = (name) => name === 'eosio' || name.startsWith('eosio.')
+// `core.vaulta` takes the same actions as `eosio` on Vaulta.
+export const isSystemContract = (name) => name === 'eosio' || name.startsWith('eosio.') || name === 'core.vaulta'
 
 // Contracts that hold many people's assets, where actions other than `transfer` move them
-// (an NFT offer accepted, a sale bought with a deposit): no site owns them, so no site's
-// Auto sign covers them. Alcor's own sign only from Alcor.
+// (an NFT offer accepted, a loan taken, a stake withdrawn): no site's Auto sign covers them,
+// because a site can name a contract that is not its own. Alcor's own sign only from Alcor.
 const SHARED_CONTRACTS = new Set([
   'atomicassets',
   'atomicmarket',
@@ -30,6 +31,29 @@ const SHARED_CONTRACTS = new Set([
   'atomicdropsx',
   'atomictoolsx',
   'simpleassets',
+  'neftyblocksd',
+  'neftyblocksp',
+  'blend.nefty',
+  'nft.hive',
+  // Lending, staking and exchanges: WAX
+  'dapp.fusion',
+  'waxdaofarmer',
+  's.rplanet',
+  'swap.taco',
+  'swap.box',
+  'swap.nefty',
+  // XPR
+  'lending.loan',
+  'proton.swaps',
+  'swaps',
+  'dex',
+  // Vaulta
+  'lend.defi',
+  'swap.defi',
+  'stake.defi',
+  'lptoken.defi',
+  'defisswapcnt',
+  'lend.pizza',
   'alcor',
   ...Object.values(CHAINS).flatMap((chain) => Object.values(chain.alcor)),
 ])
@@ -137,10 +161,11 @@ export function autoContractsRefusal(contracts, account) {
 /**
  * Why this transaction from a site must open the window instead of signing at once, or
  * null. Only from the built transaction: every action on a contract of the grant, signed by
- * the granted account alone, no transfer, nothing the screen would warn about.
+ * the granted account alone, no transfer, nothing the screen would warn about. An action the
+ * Signer has no decoder for passes: the grant covers whatever the contract does.
  *
  * @param {{ grant: Grant | null, now: number, signers: { actor: string, permission: string }[],
- *   actions: { account: unknown, name: unknown }[], warnings: { text: string }[], risks: { text: string }[] }} input
+ *   actions: { account: unknown, name: unknown }[], warnings: { text: string }[], risks: { text: string, unknownAction?: true }[] }} input
  */
 export function siteAutoRefusal({ grant, now, signers, actions, warnings, risks }) {
   if (!grant) return 'Auto sign is off for this site'
@@ -155,6 +180,7 @@ export function siteAutoRefusal({ grant, now, signers, actions, warnings, risks 
     if (String(action.name) === 'transfer') return 'Transfers always ask'
   }
   if (warnings.length) return warnings[0].text
-  if (risks.length) return risks[0].text
+  const risk = risks.find((entry) => !entry.unknownAction)
+  if (risk) return risk.text
   return null
 }
